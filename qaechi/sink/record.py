@@ -1,0 +1,73 @@
+"""What gets written: one row per job, plus one row per extracted value with its evidence."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from qaechi.contracts import Extraction, FieldValue, ResultEvent
+
+
+@dataclass(frozen=True)
+class ValueRow:
+    path: str                    # fields.total, lines[0].amount, total
+    label: str | None            # line label for lines[i]
+    value_text: str | None
+    value_number: float | None
+    page: int | None
+    quote: str | None
+    confidence: float
+    verified: bool               # has a quote, and the quote was found in the source
+
+
+@dataclass(frozen=True)
+class SinkRecord:
+    job_id: str
+    document_id: str
+    doc_type: str
+    status: str
+    result_id: str | None
+    route: str | None
+    groundedness: str | None
+    error: str | None
+    attempts: int
+    finished_at: datetime | None
+    extraction: dict[str, Any] | None = None
+    values: list[ValueRow] = field(default_factory=list)
+
+    def summary(self) -> dict[str, Any]:
+        return {"jobId": self.job_id, "documentId": self.document_id, "docType": self.doc_type,
+                "status": self.status, "resultId": self.result_id, "route": self.route,
+                "groundedness": self.groundedness, "error": self.error,
+                "attempts": self.attempts,
+                "finishedAt": self.finished_at.isoformat() if self.finished_at else None}
+
+
+def _row(path: str, fv: FieldValue, missing: set[str], label: str | None = None) -> ValueRow:
+    value = fv.value
+    number = float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+    prov = fv.provenance
+    return ValueRow(path=path, label=label,
+                    value_text=None if value is None else str(value), value_number=number,
+                    page=prov.page if prov else None, quote=prov.quote if prov else None,
+                    confidence=fv.confidence,
+                    verified=prov is not None and value is not None and path not in missing)
+
+
+def build(event: ResultEvent, extraction: Extraction | None) -> SinkRecord:
+    values: list[ValueRow] = []
+    body = None
+    if extraction is not None:
+        missing = set(extraction.quote_check.not_in_source)
+        values += [_row(f"fields.{name}", fv, missing) for name, fv in extraction.fields.items()]
+        values += [_row(f"lines[{i}].amount", line.amount, missing, label=line.label)
+                   for i, line in enumerate(extraction.lines)]
+        if extraction.total is not None:
+            values.append(_row("total", extraction.total, missing))
+        body = extraction.model_dump(mode="json", by_alias=True)
+    return SinkRecord(job_id=event.job_id, document_id=event.document_id,
+                      doc_type=event.doc_type, status=event.status, result_id=event.result_id,
+                      route=event.route, groundedness=event.groundedness, error=event.error,
+                      attempts=event.attempts, finished_at=event.finished_at,
+                      extraction=body, values=values)
