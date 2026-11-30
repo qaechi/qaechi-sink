@@ -1,6 +1,6 @@
 # qaechi-sink
 
-끝난 [Qaechi](https://qaechi.github.io/) 작업을 이미 운영 중인 데이터베이스로 적재합니다. Kafka에서 결과
+끝난 [qaechi](https://qaechi.github.io/) 작업을 이미 운영 중인 데이터베이스로 적재합니다. Kafka에서 결과
 이벤트를 받아 parser에서 값과 근거를 가져온 뒤, **PostgreSQL**(Supabase, Neon, Amazon RDS),
 **MySQL**(MariaDB, Aurora), **MongoDB**(Atlas, DocumentDB), 또는 **HTTPS webhook**에 멱등하게 씁니다.
 
@@ -76,7 +76,7 @@ WHERE v.path = 'fields.total' AND v.verified AND e.status = 'succeeded';
 
 | 헤더 | |
 |---|---|
-| `X-Qaechi-Signature` | `QAECHI_SINK_WEBHOOK_SECRET`로 원본 본문을 HMAC-SHA256한 값(`sha256=`). 꼭 검증하세요 |
+| `X-qaechi-Signature` | `QAECHI_SINK_WEBHOOK_SECRET`로 원본 본문을 HMAC-SHA256한 값(`sha256=`). 꼭 검증하세요 |
 | `Idempotency-Key` | 작업 ID. 같은 작업이 두 번 올 수 있으니 이 값으로 중복을 거르세요 |
 | `traceparent` | 있으면 W3C trace context |
 

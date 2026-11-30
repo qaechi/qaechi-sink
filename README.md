@@ -1,6 +1,6 @@
 # qaechi-sink
 
-Load finished [Qaechi](https://qaechi.github.io/) jobs into the database you already run. The sink
+Load finished [qaechi](https://qaechi.github.io/) jobs into the database you already run. The sink
 consumes result events from Kafka, fetches the values with their evidence from the parser, and
 writes them idempotently to **PostgreSQL** (Supabase, Neon, Amazon RDS), **MySQL** (MariaDB,
 Aurora), **MongoDB** (Atlas, DocumentDB) or an **HTTPS webhook**.
@@ -77,7 +77,7 @@ Each job is one `POST` with the job summary, the full extraction and the flatten
 
 | Header | |
 |---|---|
-| `X-Qaechi-Signature` | `sha256=` HMAC-SHA256 of the raw body with `QAECHI_SINK_WEBHOOK_SECRET`. Check it |
+| `X-qaechi-Signature` | `sha256=` HMAC-SHA256 of the raw body with `QAECHI_SINK_WEBHOOK_SECRET`. Check it |
 | `Idempotency-Key` | the job ID. A job can arrive more than once; deduplicate on it |
 | `traceparent` | W3C trace context when available |
 
