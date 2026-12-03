@@ -65,6 +65,16 @@ def max_retries() -> int:
     return _int("QAECHI_SINK_MAX_RETRIES", 5)
 
 
+def batch_size() -> int:
+    # Batched targets (Parquet, ...): flush after this many events ...
+    return _int("QAECHI_SINK_BATCH_SIZE", 5000, minimum=1)
+
+
+def batch_seconds() -> int:
+    # ... or once the oldest unflushed event is this old, whichever comes first.
+    return _int("QAECHI_SINK_BATCH_SECONDS", 60, minimum=1)
+
+
 def kafka_bootstrap_servers() -> str:
     return require("QAECHI_KAFKA_BOOTSTRAP_SERVERS")
 

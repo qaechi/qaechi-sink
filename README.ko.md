@@ -102,6 +102,8 @@ backoff로 재시도하고(`QAECHI_SINK_MAX_RETRIES`, 기본 5), 그래도 안 �
 | `QAECHI_SINK_TABLE_PREFIX` | `qaechi_` | 테이블과 컬렉션 접두사 |
 | `QAECHI_SINK_WEBHOOK_SECRET` | | webhook 서명용 HMAC 키 |
 | `QAECHI_SINK_MAX_RETRIES` | `5` | DLQ로 보내기 전 재시도 횟수 |
+| `QAECHI_SINK_BATCH_SIZE` | `5000` | 묶음 대상: 이벤트가 이만큼 모이면 flush |
+| `QAECHI_SINK_BATCH_SECONDS` | `60` | 묶음 대상: 또는 가장 오래된 이벤트가 이만큼 지나면 flush |
 | `QAECHI_KAFKA_TOPIC_RESULTS` | `qaechi.parse.results` | |
 | `QAECHI_SINK_TOPIC_DLQ` | `qaechi.sink.dlq` | |
 | `QAECHI_SINK_GROUP_ID` | `qaechi-sink` | |
@@ -109,6 +111,13 @@ backoff로 재시도하고(`QAECHI_SINK_MAX_RETRIES`, 기본 5), 그래도 안 �
 
 다른 DB가 필요하면 `qaechi.sink.targets`의 메서드 4개짜리 `Target` 프로토콜을 구현해
 `qaechi.sink.runner.run(target=...)`에 넘기세요.
+
+한 행씩이 아니라 묶어서 쓰는 저장소(파일, 대량 적재)는 `batched = True`와 `flush()`를 추가합니다.
+그러면 `write()`는 레코드를 모으기만 하고, sink가 `QAECHI_SINK_BATCH_SIZE`개마다 또는
+`QAECHI_SINK_BATCH_SECONDS`마다, 파티션이 다른 sink로 옮겨갈 때, 종료할 때 `flush()`를 부릅니다.
+오프셋은 `flush()`가 끝난 뒤에만 파티션별로 commit합니다. flush는 쓰기처럼 재시도하고, 계속 실패하면
+commit 없이 sink가 멈추므로 다시 시작할 때 이벤트를 다시 읽습니다. 기본 대상은 묶음 대상이 아니며
+동작이 그대로입니다.
 
 ## 라이선스
 
