@@ -5,13 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "qaechi-sink"
 version = "1.1.0"
-description = "Load finished Qaechi jobs, values and evidence into PostgreSQL, Supabase, MySQL, MongoDB or a webhook."
+description = "Load finished Qaechi jobs, values and evidence into PostgreSQL, Supabase, MySQL, MongoDB, Parquet or a webhook."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "Taeyong Kang" }]
 requires-python = ">=3.11"
-keywords = ["qaechi", "kafka", "sink", "postgresql", "supabase", "mysql", "mongodb", "webhook"]
+keywords = ["qaechi", "kafka", "sink", "postgresql", "supabase", "mysql", "mongodb", "parquet", "s3", "webhook"]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",
@@ -22,7 +22,7 @@ classifiers = [
   "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
-  "qaechi-contracts>=1,<2",
+  "qaechi-contracts>=1.1,<2",
   "httpx>=0.29,<1",
 ]
 
@@ -35,11 +35,13 @@ mongodb = [
   # pymongo allows older dnspython releases that have known vulnerabilities.
   "dnspython>=2.9.2,<3",
 ]
-all = ["qaechi-sink[kafka,postgres,mysql,mongodb]"]
+parquet = ["pyarrow>=26,<27"]
+all = ["qaechi-sink[kafka,postgres,mysql,mongodb,parquet]"]
 dev = [
   "qaechi-sink[all]",
   "pytest>=8,<10",
   "ruff==0.16.*",
+  "moto[s3,server]>=5,<6",
 ]
 
 [project.scripts]

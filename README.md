@@ -3,14 +3,15 @@
 Load finished [qaechi](https://qaechi.github.io/) jobs into the database you already run. The sink
 consumes result events from Kafka, fetches the values with their evidence from the parser, and
 writes them idempotently to **PostgreSQL** (Supabase, Neon, Amazon RDS), **MySQL** (MariaDB,
-Aurora), **MongoDB** (Atlas, DocumentDB) or an **HTTPS webhook**.
+Aurora), **MongoDB** (Atlas, DocumentDB), an **HTTPS webhook**, or as **Parquet** files in S3 or a
+folder.
 
 [한국어](README.ko.md) | [How the modules fit together](https://qaechi.github.io/modules/)
 
 ```text
 qaechi.parse.results ──▶ qaechi-sink ──GET /results/{id}──▶ qaechi-parser
                               │
-                              └──upsert──▶ PostgreSQL | MySQL | MongoDB | https://your-app
+                              └──write──▶ PostgreSQL | MySQL | MongoDB | https://your-app | Parquet
 ```
 
 ## Run it
@@ -37,6 +38,7 @@ Run one or more replicas; they share the consumer group `qaechi-sink`.
 | `mysql://...` (`?ssl=true` for managed services) | `mysql` | The same two tables |
 | `mongodb://...` or `mongodb+srv://...` | `mongodb` | Collection `qaechi_extractions`, one document per job with the values embedded |
 | `https://...` | none | One signed `POST` per job |
+| `s3://bucket/prefix` or `file:///path` | `parquet` | Parquet datasets `extractions/` and `extraction_values/` ([below](#parquet)) |
 
 Tables are created on first start (`qaechi-sink check` does it explicitly). Rename them with
 `QAECHI_SINK_TABLE_PREFIX`. On Supabase, enable Row Level Security on both tables before exposing
@@ -71,6 +73,45 @@ FROM qaechi_extractions e JOIN qaechi_extraction_values v USING (job_id)
 WHERE v.path = 'fields.total' AND v.verified AND e.status = 'succeeded';
 ```
 
+### Parquet
+
+`s3://bucket/prefix` (AWS S3; MinIO, Cloudflare R2 and other S3-compatible stores with
+`QAECHI_S3_ENDPOINT_URL`) or `file:///path` writes two Parquet datasets for DuckDB, Athena, Spark or
+any lake engine:
+
+```text
+{root}/extractions/run_id=<run>/date=<YYYY-MM-DD>/doc_type=<type>/<file>.parquet
+{root}/extraction_values/run_id=<run>/date=<YYYY-MM-DD>/doc_type=<type>/<file>.parquet
+```
+
+The columns are those of the two tables above, plus `run_id`, `error_code` and `written_at` (and
+`document_id`, `doc_type`, `run_id` on each value row). `run_id` is the batch run the job belongs to;
+jobs sent on their own go under `run_id=_none`, which readers using the path also show as `_none`; `date` is the UTC day the file was written.
+Partition values are URL-encoded, as Hive-style readers expect.
+
+Files are written in batches (`QAECHI_SINK_BATCH_SIZE`, `QAECHI_SINK_BATCH_SECONDS`), one per
+dataset, partition and Kafka partition, named after the first Kafka offset in the batch. Each file
+appears whole. A sink that restarts before committing writes the same file names again, so the
+files are replaced, not duplicated. A job delivered twice by the parser can still appear in two
+files: keep the latest `written_at` per `job_id`.
+
+```sql
+-- DuckDB: latest outcome per job, then its verified values
+INSTALL httpfs; LOAD httpfs;            -- for s3://; set credentials with CREATE SECRET
+WITH jobs AS (
+  SELECT * FROM read_parquet('s3://lake/qaechi/extractions/**/*.parquet', hive_partitioning = true)
+  QUALIFY row_number() OVER (PARTITION BY job_id ORDER BY written_at DESC) = 1
+), vals AS (
+  SELECT * FROM read_parquet('s3://lake/qaechi/extraction_values/**/*.parquet', hive_partitioning = true)
+  QUALIFY row_number() OVER (PARTITION BY job_id, path ORDER BY written_at DESC) = 1
+)
+SELECT j.document_id, v.value_number AS total, v.page, v.quote
+FROM jobs j JOIN vals v USING (job_id)
+WHERE j.status = 'succeeded' AND v.path = 'fields.total' AND v.verified;
+```
+
+Credentials come from the usual AWS sources (environment, profile, instance or task role).
+
 ### Webhook
 
 Each job is one `POST` with the job summary, the full extraction and the flattened values.
@@ -102,6 +143,7 @@ DLQ copy, so nothing is lost when the database is down.
 | `QAECHI_SINK_INCLUDE_FAILED` | `true` | also record failed jobs |
 | `QAECHI_SINK_TABLE_PREFIX` | `qaechi_` | table and collection prefix |
 | `QAECHI_SINK_WEBHOOK_SECRET` | | HMAC key for webhook signatures |
+| `QAECHI_S3_ENDPOINT_URL` | | Parquet on MinIO, R2 or another S3-compatible store |
 | `QAECHI_SINK_MAX_RETRIES` | `5` | retries before the DLQ |
 | `QAECHI_SINK_BATCH_SIZE` | `5000` | batched targets: flush after this many events |
 | `QAECHI_SINK_BATCH_SECONDS` | `60` | batched targets: or when the oldest held event is this old |
@@ -118,7 +160,7 @@ A store that is written in bulk rather than row by row (files, bulk loads) can s
 `flush()` every `QAECHI_SINK_BATCH_SIZE` events or `QAECHI_SINK_BATCH_SECONDS`, when partitions
 move to another sink, and on shutdown. Offsets are committed per partition only after `flush()`
 returned. A flush is retried like a write; if it keeps failing the sink stops without committing,
-and the events are read again on restart. The built-in targets are not batched and behave as before.
+and the events are read again on restart. Of the built-in targets only Parquet is batched.
 
 ## License
 
