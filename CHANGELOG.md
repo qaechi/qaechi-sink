@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/qaechi/qaechi-sink/compare/qaechi-sink-v1.1.0...qaechi-sink-v1.2.0) (2026-12-03)
+
+
+### Features
+
+* write results as Parquet to S3 or a folder ([#9](https://github.com/qaechi/qaechi-sink/issues/9)) ([62edd3d](https://github.com/qaechi/qaechi-sink/commit/62edd3d2b3f1d37ae3e9d85bd573398e4296c679))
+
 ## [1.1.0](https://github.com/qaechi/qaechi-sink/compare/qaechi-sink-v1.0.1...qaechi-sink-v1.1.0) (2026-12-03)
 
 
