@@ -204,6 +204,8 @@ def run(target: Target | None = None, stop: Callable[[], bool] | None = None) ->
         stop = lambda: stopping["now"]  # noqa: E731
 
     committer = Committer(consumer, target)
+    # Batched targets that name files after Kafka offsets (parquet) get each event's position.
+    position = getattr(target, "position", None) if committer.batched else None
     consumer.subscribe([config.topic_results()],
                        on_revoke=lambda _c, parts: committer.revoked(parts),
                        on_lost=lambda _c, parts: committer.lost(parts))
@@ -223,6 +225,8 @@ def run(target: Target | None = None, stop: Callable[[], bool] | None = None) ->
                     raise RuntimeError(f"fatal Kafka error: {msg.error()}")
                 log.warning("Kafka: %s", msg.error())
                 continue
+            if position is not None:
+                position(msg.topic(), msg.partition(), msg.offset())
             outcome = handle(msg.value(), msg.headers(), target=target, fetch=fetch, dlq=dlq)
             log.info("%s offset %d: %s", msg.topic(), msg.offset(), outcome)
             committer.done(msg)

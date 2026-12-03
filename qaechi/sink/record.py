@@ -35,11 +35,15 @@ class SinkRecord:
     finished_at: datetime | None
     extraction: dict[str, Any] | None = None
     values: list[ValueRow] = field(default_factory=list)
+    # contracts 1.1 (parser 2.6+); None from older workers.
+    error_code: str | None = None
+    run_id: str | None = None
 
     def summary(self) -> dict[str, Any]:
         return {"jobId": self.job_id, "documentId": self.document_id, "docType": self.doc_type,
                 "status": self.status, "resultId": self.result_id, "route": self.route,
                 "groundedness": self.groundedness, "error": self.error,
+                "errorCode": self.error_code, "runId": self.run_id,
                 "attempts": self.attempts,
                 "finishedAt": self.finished_at.isoformat() if self.finished_at else None}
 
@@ -70,4 +74,5 @@ def build(event: ResultEvent, extraction: Extraction | None) -> SinkRecord:
                       doc_type=event.doc_type, status=event.status, result_id=event.result_id,
                       route=event.route, groundedness=event.groundedness, error=event.error,
                       attempts=event.attempts, finished_at=event.finished_at,
-                      extraction=body, values=values)
+                      extraction=body, values=values, error_code=event.error_code,
+                      run_id=event.run_id)

@@ -32,7 +32,7 @@ def require(name: str) -> str:
 
 
 def target_url() -> str:
-    # postgresql://, mysql://, mongodb://, or https:// for a webhook.
+    # postgresql://, mysql://, mongodb://, https:// for a webhook, s3:// or file:// for Parquet.
     return require("QAECHI_SINK_TARGET")
 
 
@@ -51,6 +51,11 @@ def parser_url() -> str | None:
 
 def internal_token() -> str | None:
     return _get("QAECHI_INTERNAL_TOKEN")
+
+
+def s3_endpoint_url() -> str | None:
+    # MinIO, Cloudflare R2, GCS interop and other S3-compatible stores. Unset = AWS.
+    return _get("QAECHI_S3_ENDPOINT_URL") or _get("AWS_ENDPOINT_URL_S3") or _get("AWS_ENDPOINT_URL")
 
 
 def webhook_secret() -> str | None:
