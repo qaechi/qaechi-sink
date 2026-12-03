@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/qaechi/qaechi-sink/compare/qaechi-sink-v1.0.1...qaechi-sink-v1.1.0) (2026-12-03)
+
+
+### Features
+
+* batched targets with flush before commit ([#6](https://github.com/qaechi/qaechi-sink/issues/6)) ([1297624](https://github.com/qaechi/qaechi-sink/commit/129762424fd57176d2a24a8a51fe0b14245e254f))
+
 ## [1.0.1](https://github.com/qaechi/qaechi-sink/compare/qaechi-sink-v1.0.0...qaechi-sink-v1.0.1) (2026-11-30)
 
 
