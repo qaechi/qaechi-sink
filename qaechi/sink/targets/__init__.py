@@ -7,6 +7,12 @@
 
 Every target is idempotent: writing the same job twice leaves one row per job and per value.
 To add your own, implement `Target` and pass it to `qaechi.sink.runner.run(target=...)`.
+
+A target that cannot write one record at a time (a Parquet file, a bulk load) sets
+`batched = True`: `write()` then only collects the record, and `flush()` writes everything
+collected so far. The runner calls `flush()` every QAECHI_SINK_BATCH_SIZE events or
+QAECHI_SINK_BATCH_SECONDS, on a rebalance and on shutdown, and commits the offsets only after
+`flush()` returned. Targets without `batched` are written and committed one event at a time.
 """
 
 from __future__ import annotations
@@ -23,9 +29,15 @@ class Target(Protocol):
         """Create tables, collections or indexes if missing. Safe to call every start."""
 
     def write(self, record: SinkRecord) -> None:
-        """Upsert one job and replace its values. Raise to retry."""
+        """Upsert one job and replace its values. Raise to retry.
+        A batched target only collects the record here."""
 
     def close(self) -> None: ...
+
+
+def is_batched(target: Target) -> bool:
+    """`batched` and `flush()` are optional, so targets written for 1.0 keep working."""
+    return bool(getattr(target, "batched", False)) and callable(getattr(target, "flush", None))
 
 
 def open_target(url: str, *, prefix: str = "qaechi_") -> Target:

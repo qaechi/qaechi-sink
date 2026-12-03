@@ -9,6 +9,12 @@ Per event:
                                                 at once.
 The offset is committed only after the write (or the DLQ copy) succeeded. Writes are upserts, so
 a redelivered event changes nothing.
+
+A batched target (targets.is_batched) only collects records in write(). Offsets are then held
+back per partition and committed after the target's flush(): every QAECHI_SINK_BATCH_SIZE
+events, when the oldest held event is QAECHI_SINK_BATCH_SECONDS old, when partitions are taken
+away in a rebalance, and on shutdown. A flush that keeps failing stops the sink without committing,
+so the events are read again on restart.
 """
 
 from __future__ import annotations
@@ -24,7 +30,7 @@ from qaechi.contracts import Extraction, ResultEvent
 
 from . import config
 from .record import build
-from .targets import Target, open_target
+from .targets import Target, is_batched, open_target
 from .targets.webhook import PermanentError
 
 log = logging.getLogger(__name__)
@@ -89,6 +95,83 @@ def handle(value: bytes | None, headers: list[tuple[str, bytes]] | None, *, targ
         return "dlq"
 
 
+class Committer:
+    """When offsets are committed: at once for plain targets, after flush() for batched ones."""
+
+    def __init__(self, consumer: Any, target: Target, *, batch_size: int | None = None,
+                 batch_seconds: float | None = None, max_retries: int | None = None,
+                 clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        self.consumer, self.target = consumer, target
+        self.batched = is_batched(target)
+        self.batch_size = config.batch_size() if batch_size is None else batch_size
+        self.batch_seconds = config.batch_seconds() if batch_seconds is None else batch_seconds
+        self.max_retries = config.max_retries() if max_retries is None else max_retries
+        self.clock, self.sleep = clock, sleep
+        self.pending: dict[tuple[str, int], int] = {}  # (topic, partition) -> next offset to read
+        self.count = 0
+        self.oldest: float | None = None
+
+    def done(self, msg: Any) -> None:
+        """The event is handled (written, collected, skipped or sent to the DLQ)."""
+        if not self.batched:
+            self.consumer.commit(message=msg, asynchronous=False)
+            return
+        self.pending[(msg.topic(), msg.partition())] = msg.offset() + 1
+        self.count += 1
+        if self.oldest is None:
+            self.oldest = self.clock()
+        if self.count >= self.batch_size:
+            self.flush("size")
+
+    def tick(self) -> None:
+        """Called on every poll, also when nothing arrived, so a quiet topic still flushes."""
+        if self.oldest is not None and self.clock() - self.oldest >= self.batch_seconds:
+            self.flush("time")
+
+    def _flush_target(self) -> None:
+        attempt = 0
+        while True:
+            try:
+                self.target.flush()  # type: ignore[attr-defined]
+                return
+            except Exception as exc:  # noqa: BLE001 - storage, network: retry, then stop
+                attempt += 1
+                if attempt > self.max_retries:
+                    raise RuntimeError(f"{self.target.name}: flush failed {attempt} times, offsets "
+                                       f"not committed ({type(exc).__name__}: {exc})") from exc
+                delay = min(30.0, 0.5 * 2 ** (attempt - 1))
+                log.warning("%s: flush failed (%s), retry %d in %.1fs", self.target.name, exc,
+                            attempt, delay)
+                self.sleep(delay)
+
+    def flush(self, why: str = "shutdown") -> None:
+        if not self.batched or self.oldest is None:
+            return
+        self._flush_target()
+        if self.pending:
+            from confluent_kafka import TopicPartition
+
+            offsets = [TopicPartition(t, p, o) for (t, p), o in sorted(self.pending.items())]
+            self.consumer.commit(offsets=offsets, asynchronous=False)
+        log.info("%s: flushed %d event(s) (%s), committed %d partition(s)", self.target.name,
+                 self.count, why, len(self.pending))
+        self.pending.clear()
+        self.count, self.oldest = 0, None
+
+    def revoked(self, partitions: list[Any]) -> None:
+        """Partitions are about to move to another sink: write and commit what we hold."""
+        if any((p.topic, p.partition) in self.pending for p in partitions):
+            self.flush("rebalance")
+
+    def lost(self, partitions: list[Any]) -> None:
+        """Partitions were taken without a clean handover, so their offsets can no longer be
+        committed. Their records are still written; the new owner reads them again (upserts)."""
+        for p in partitions:
+            self.pending.pop((p.topic, p.partition), None)
+        self.flush("rebalance")
+
+
 def run(target: Target | None = None, stop: Callable[[], bool] | None = None) -> None:
     from confluent_kafka import Consumer, KafkaError, Producer
 
@@ -120,11 +203,17 @@ def run(target: Target | None = None, stop: Callable[[], bool] | None = None) ->
         signal.signal(signal.SIGINT, on_signal)
         stop = lambda: stopping["now"]  # noqa: E731
 
-    consumer.subscribe([config.topic_results()])
-    log.info("sink: %s -> %s", config.topic_results(), target.name)
+    committer = Committer(consumer, target)
+    consumer.subscribe([config.topic_results()],
+                       on_revoke=lambda _c, parts: committer.revoked(parts),
+                       on_lost=lambda _c, parts: committer.lost(parts))
+    log.info("sink: %s -> %s%s", config.topic_results(), target.name,
+             f" (batches of {committer.batch_size} events or {committer.batch_seconds}s)"
+             if committer.batched else "")
     try:
         while not stop():
             msg = consumer.poll(1.0)
+            committer.tick()
             if msg is None:
                 continue
             if msg.error():
@@ -136,7 +225,8 @@ def run(target: Target | None = None, stop: Callable[[], bool] | None = None) ->
                 continue
             outcome = handle(msg.value(), msg.headers(), target=target, fetch=fetch, dlq=dlq)
             log.info("%s offset %d: %s", msg.topic(), msg.offset(), outcome)
-            consumer.commit(message=msg, asynchronous=False)
+            committer.done(msg)
+        committer.flush()
     finally:
         consumer.close()
         target.close()

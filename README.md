@@ -103,6 +103,8 @@ DLQ copy, so nothing is lost when the database is down.
 | `QAECHI_SINK_TABLE_PREFIX` | `qaechi_` | table and collection prefix |
 | `QAECHI_SINK_WEBHOOK_SECRET` | | HMAC key for webhook signatures |
 | `QAECHI_SINK_MAX_RETRIES` | `5` | retries before the DLQ |
+| `QAECHI_SINK_BATCH_SIZE` | `5000` | batched targets: flush after this many events |
+| `QAECHI_SINK_BATCH_SECONDS` | `60` | batched targets: or when the oldest held event is this old |
 | `QAECHI_KAFKA_TOPIC_RESULTS` | `qaechi.parse.results` | |
 | `QAECHI_SINK_TOPIC_DLQ` | `qaechi.sink.dlq` | |
 | `QAECHI_SINK_GROUP_ID` | `qaechi-sink` | |
@@ -110,6 +112,13 @@ DLQ copy, so nothing is lost when the database is down.
 
 Another database? Implement the four-method `Target` protocol in `qaechi.sink.targets` and pass it
 to `qaechi.sink.runner.run(target=...)`.
+
+A store that is written in bulk rather than row by row (files, bulk loads) can set
+`batched = True` and add `flush()`. `write()` then only collects records, and the sink calls
+`flush()` every `QAECHI_SINK_BATCH_SIZE` events or `QAECHI_SINK_BATCH_SECONDS`, when partitions
+move to another sink, and on shutdown. Offsets are committed per partition only after `flush()`
+returned. A flush is retried like a write; if it keeps failing the sink stops without committing,
+and the events are read again on restart. The built-in targets are not batched and behave as before.
 
 ## License
 
