@@ -56,7 +56,8 @@ dev = [
 qaechi-sink = "qaechi.sink.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/qaechi/qaechi-sink"
+Homepage = "https://qaechi.github.io/"
+Source = "https://github.com/qaechi/qaechi-sink"
 Documentation = "https://qaechi.github.io/modules/"
 Issues = "https://github.com/qaechi/qaechi-sink/issues"
 Changelog = "https://github.com/qaechi/qaechi-sink/blob/main/CHANGELOG.md"
