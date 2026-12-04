@@ -1,12 +1,12 @@
 # qaechi-sink
 
-끝난 [qaechi](https://qaechi.github.io/) 작업을 이미 운영 중인 데이터베이스로 적재합니다. Kafka에서 결과
+끝난 [qaechi](https://qaechi.github.io/ko/) 작업을 이미 운영 중인 데이터베이스로 적재합니다. Kafka에서 결과
 이벤트를 받아 parser에서 값과 근거를 가져온 뒤, **PostgreSQL**(Supabase, Neon, Amazon RDS. 원하면 RAG용
 **pgvector** 근거 벡터까지),
 **MySQL**(MariaDB, Aurora), **MongoDB**(Atlas, DocumentDB), **HTTPS webhook**에 멱등하게 쓰거나,
 S3나 폴더에 **Parquet** 파일로 씁니다.
 
-[English](README.md) | [모듈 구성](https://qaechi.github.io/modules/)
+[English](README.md) | [모듈 구성](https://qaechi.github.io/ko/modules/)
 
 ```text
 qaechi.parse.results ──▶ qaechi-sink ──GET /results/{id}──▶ qaechi-parser
