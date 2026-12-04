@@ -76,3 +76,19 @@ def build(event: ResultEvent, extraction: Extraction | None) -> SinkRecord:
                       attempts=event.attempts, finished_at=event.finished_at,
                       extraction=body, values=values, error_code=event.error_code,
                       run_id=event.run_id)
+
+
+def evidence_text(r: SinkRecord, v: ValueRow) -> str:
+    """What gets embedded for one value: what it is, the value, and the quote it came from."""
+    head = f"{r.doc_type} {v.path}" + (f" {v.label}" if v.label else "")
+    text = f"{head}: {v.value_text}"
+    return f"{text}\n{v.quote}" if v.quote else text
+
+
+def vector_rows(r: SinkRecord, include_unverified: bool = False) -> list[tuple[ValueRow, str]]:
+    """Values worth indexing, each with its text. Only verified values unless asked otherwise;
+    values without a value are never indexed."""
+    if r.status != "succeeded":
+        return []
+    return [(v, evidence_text(r, v)) for v in r.values
+            if v.value_text is not None and (v.verified or include_unverified)]

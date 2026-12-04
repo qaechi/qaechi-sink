@@ -45,6 +45,15 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 2s
           --health-retries 30
+      # The same PostgreSQL major with the pgvector extension, for QAECHI_SINK_VECTORS.
+      pgvector:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 2s
+          --health-retries 30
       mysql:
         image: mysql:9.7.4.1
         env:
@@ -72,6 +81,7 @@ jobs:
           QAECHI_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/postgres
           QAECHI_TEST_MYSQL_URL: mysql://root:mysql@127.0.0.1:3306/qaechi
           QAECHI_TEST_MONGODB_URL: mongodb://localhost:27017/qaechi
+          QAECHI_TEST_PGVECTOR_URL: postgresql://postgres:postgres@localhost:5433/postgres
         run: |
           set -o pipefail
           pytest tests/test_targets_integration.py -rs | tee /tmp/it.txt

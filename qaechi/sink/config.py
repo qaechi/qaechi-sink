@@ -80,6 +80,45 @@ def batch_seconds() -> int:
     return _int("QAECHI_SINK_BATCH_SECONDS", 60, minimum=1)
 
 
+def _flag(name: str, default: bool = False) -> bool:
+    value = _get(name)
+    return default if value is None else value.lower() in ("1", "true", "on", "yes")
+
+
+def vectors() -> bool:
+    # PostgreSQL target: also write evidence vectors for RAG (needs pgvector in the database).
+    return _flag("QAECHI_SINK_VECTORS")
+
+
+def vectors_include_unverified() -> bool:
+    # Default: only values whose quote was found in the source are indexed.
+    return _flag("QAECHI_SINK_VECTORS_INCLUDE_UNVERIFIED")
+
+
+def embedding_url() -> str:
+    # An OpenAI-compatible API: https://api.openai.com/v1, a vLLM, Ollama or LiteLLM server, ...
+    return require("QAECHI_SINK_EMBEDDING_URL").rstrip("/")
+
+
+def embedding_model() -> str:
+    return require("QAECHI_SINK_EMBEDDING_MODEL")
+
+
+def embedding_dim() -> int:
+    value = require("QAECHI_SINK_EMBEDDING_DIM")
+    try:
+        dim = int(value)
+    except ValueError:
+        dim = 0
+    if not 1 <= dim <= 16000:
+        raise MissingConfig("QAECHI_SINK_EMBEDDING_DIM must be a whole number from 1 to 16000")
+    return dim
+
+
+def embedding_api_key() -> str | None:
+    return _get("QAECHI_SINK_EMBEDDING_API_KEY")
+
+
 def kafka_bootstrap_servers() -> str:
     return require("QAECHI_KAFKA_BOOTSTRAP_SERVERS")
 

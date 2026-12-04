@@ -1,6 +1,7 @@
 """Where records go. Pick one with the URL scheme of QAECHI_SINK_TARGET.
 
     postgresql://  PostgreSQL, Supabase, Neon, Amazon RDS and Aurora PostgreSQL   [postgres]
+                   + QAECHI_SINK_VECTORS=on: pgvector evidence vectors for RAG      [vectors]
     mysql://       MySQL, MariaDB, Amazon Aurora MySQL                             [mysql]
     mongodb://     MongoDB, MongoDB Atlas (mongodb+srv://), Amazon DocumentDB      [mongodb]
     https://       Any HTTPS endpoint, signed with HMAC-SHA256                     (built in)
@@ -48,8 +49,14 @@ def is_batched(target: Target) -> bool:
 def open_target(url: str, *, prefix: str = "qaechi_") -> Target:
     scheme = url.split("://", 1)[0].lower()
     if scheme in ("postgres", "postgresql"):
+        from .. import config
         from .postgres import PostgresTarget
 
+        if config.vectors():
+            from ..embeddings import Embedder
+
+            return PostgresTarget(url, prefix=prefix, embed=Embedder.from_env(),
+                                  include_unverified=config.vectors_include_unverified())
         return PostgresTarget(url, prefix=prefix)
     if scheme in ("mysql", "mariadb", "mysql+pymysql"):
         from .mysql import MySQLTarget
