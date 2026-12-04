@@ -5,13 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "qaechi-sink"
 version = "1.2.0"
-description = "Load finished Qaechi jobs, values and evidence into PostgreSQL, Supabase, MySQL, MongoDB, Parquet or a webhook."
+description = "Load finished Qaechi jobs, values and evidence into PostgreSQL (with pgvector), Supabase, MySQL, MongoDB, Parquet or a webhook."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "Taeyong Kang" }]
 requires-python = ">=3.11"
-keywords = ["qaechi", "kafka", "sink", "postgresql", "supabase", "mysql", "mongodb", "parquet", "s3", "webhook"]
+keywords = ["qaechi", "kafka", "sink", "postgresql", "supabase", "mysql", "mongodb", "parquet", "s3", "webhook", "pgvector", "rag"]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",
@@ -36,7 +36,15 @@ mongodb = [
   "dnspython>=2.9.2,<3",
 ]
 parquet = ["pyarrow>=26,<27"]
-all = ["qaechi-sink[kafka,postgres,mysql,mongodb,parquet]"]
+# Evidence vectors in PostgreSQL with pgvector. Vectors are sent as text, so no adapter is needed;
+# the embeddings API is called with httpx, which is already a dependency.
+vectors = ["qaechi-sink[postgres]"]
+otel = [
+  "opentelemetry-api>=1.45.2,<2",
+  "opentelemetry-sdk>=1.45.2,<2",
+  "opentelemetry-exporter-otlp-proto-http>=1.45.2,<2",
+]
+all = ["qaechi-sink[kafka,postgres,mysql,mongodb,parquet,vectors,otel]"]
 dev = [
   "qaechi-sink[all]",
   "pytest>=8,<10",

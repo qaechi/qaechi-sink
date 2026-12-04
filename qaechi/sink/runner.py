@@ -28,7 +28,7 @@ from typing import Any
 from pydantic import ValidationError
 from qaechi.contracts import Extraction, ResultEvent
 
-from . import config
+from . import config, telemetry
 from .record import build
 from .targets import Target, is_batched, open_target
 from .targets.webhook import PermanentError
@@ -86,6 +86,7 @@ def handle(value: bytes | None, headers: list[tuple[str, bytes]] | None, *, targ
             reason = f"{type(exc).__name__}: {exc}"
             if attempt <= retries:
                 delay = min(30.0, 0.5 * 2 ** (attempt - 1))
+                telemetry.retry(target.name, "write")
                 log.warning("job %s: write failed (%s), retry %d in %.1fs", event.job_id,
                             reason, attempt, delay)
                 sleep(delay)
@@ -141,6 +142,7 @@ class Committer:
                     raise RuntimeError(f"{self.target.name}: flush failed {attempt} times, offsets "
                                        f"not committed ({type(exc).__name__}: {exc})") from exc
                 delay = min(30.0, 0.5 * 2 ** (attempt - 1))
+                telemetry.retry(self.target.name, "flush")
                 log.warning("%s: flush failed (%s), retry %d in %.1fs", self.target.name, exc,
                             attempt, delay)
                 self.sleep(delay)
@@ -148,7 +150,9 @@ class Committer:
     def flush(self, why: str = "shutdown") -> None:
         if not self.batched or self.oldest is None:
             return
+        started = self.clock()
         self._flush_target()
+        telemetry.flushed(self.target.name, why, self.clock() - started, self.count)
         if self.pending:
             from confluent_kafka import TopicPartition
 
@@ -175,6 +179,7 @@ class Committer:
 def run(target: Target | None = None, stop: Callable[[], bool] | None = None) -> None:
     from confluent_kafka import Consumer, KafkaError, Producer
 
+    telemetry.setup()
     target = target or open_target(config.target_url(), prefix=config.table_prefix())
     target.prepare()
     parser = config.parser_url()
@@ -228,9 +233,11 @@ def run(target: Target | None = None, stop: Callable[[], bool] | None = None) ->
             if position is not None:
                 position(msg.topic(), msg.partition(), msg.offset())
             outcome = handle(msg.value(), msg.headers(), target=target, fetch=fetch, dlq=dlq)
+            telemetry.record(target.name, outcome)
             log.info("%s offset %d: %s", msg.topic(), msg.offset(), outcome)
             committer.done(msg)
         committer.flush()
     finally:
         consumer.close()
         target.close()
+        telemetry.shutdown()

@@ -5,19 +5,37 @@
 Tables (prefix configurable): {prefix}extractions (one row per job) and
 {prefix}extraction_values (one row per value, with page, quote and verified flag).
 On Supabase, enable Row Level Security on both tables before exposing them through the API.
+
+With QAECHI_SINK_VECTORS=on a third table, {prefix}evidence_vectors, holds one pgvector embedding
+per verified value: "{docType} {path} {label}: {value}" and its quote (record.evidence_text), for
+retrieval with citations. The vectors come from an OpenAI-compatible embeddings API
+(embeddings.py), called before the database transaction. A redelivered event only embeds values
+whose text changed, so replays cost no API calls.
 """
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
-from ..record import SinkRecord
+from .. import telemetry
+from ..record import SinkRecord, vector_rows
+
+log = logging.getLogger(__name__)
+
+# pgvector's HNSW index takes at most 2000 dimensions for the vector type.
+HNSW_MAX_DIM = 2000
+
+
+def _literal(vector: list[float]) -> str:
+    return "[" + ",".join(repr(float(x)) for x in vector) + "]"
 
 
 class PostgresTarget:
     name = "postgres"
 
-    def __init__(self, url: str, *, prefix: str = "qaechi_") -> None:
+    def __init__(self, url: str, *, prefix: str = "qaechi_", embed: Any = None,
+                 include_unverified: bool = False) -> None:
         try:
             import psycopg
             from psycopg.types.json import Jsonb
@@ -28,6 +46,9 @@ class PostgresTarget:
         self._conn: Any = psycopg.connect(url, prepare_threshold=None)
         self.t = f"{prefix}extractions"
         self.v = f"{prefix}extraction_values"
+        self.vt = f"{prefix}evidence_vectors"
+        # embed(texts) -> vectors, with .dim; None = no evidence vectors.
+        self.embed, self.include_unverified = embed, include_unverified
 
     def prepare(self) -> None:
         with self._conn.transaction():
@@ -63,8 +84,85 @@ class PostgresTarget:
                     verified     boolean NOT NULL,
                     PRIMARY KEY (job_id, path)
                 )""")
+            if self.embed is not None:
+                self._prepare_vectors()
+
+    def _prepare_vectors(self) -> None:
+        dim = self.embed.dim
+        has = self._conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'").fetchone()
+        if not has:
+            try:
+                with self._conn.transaction():
+                    self._conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+            except Exception as exc:
+                raise RuntimeError(
+                    "QAECHI_SINK_VECTORS=on needs the pgvector extension. Install pgvector on the server "
+                    "and run CREATE EXTENSION vector as an admin (Supabase: Database > Extensions), "
+                    f"or turn vectors off ({type(exc).__name__}: {exc})") from exc
+        self._conn.execute(f"""
+            CREATE TABLE IF NOT EXISTS {self.vt} (
+                job_id      text NOT NULL REFERENCES {self.t} (job_id) ON DELETE CASCADE,
+                path        text NOT NULL,
+                document_id text NOT NULL,
+                doc_type    text NOT NULL,
+                run_id      text,
+                page        integer,
+                content     text NOT NULL,
+                verified    boolean NOT NULL,
+                embedding   vector({dim}) NOT NULL,
+                PRIMARY KEY (job_id, path)
+            )""")
+        found = self._conn.execute(
+            "SELECT format_type(atttypid, atttypmod) FROM pg_attribute "
+            "WHERE attrelid = to_regclass(%s) AND attname = 'embedding'", (self.vt,)).fetchone()
+        if found and found[0] != f"vector({dim})":
+            raise RuntimeError(f"{self.vt}.embedding is {found[0]} but QAECHI_SINK_EMBEDDING_DIM is {dim}. "
+                               "Use another QAECHI_SINK_TABLE_PREFIX for the new model, or drop the table")
+        self._conn.execute(f"CREATE INDEX IF NOT EXISTS {self.vt}_document_idx ON {self.vt} (document_id)")
+        if dim <= HNSW_MAX_DIM:
+            self._conn.execute(f"""
+                CREATE INDEX IF NOT EXISTS {self.vt}_embedding_idx
+                    ON {self.vt} USING hnsw (embedding vector_cosine_ops)""")
+        else:
+            log.warning("%s: %d dimensions is over the HNSW limit (%d), so searches scan the table. "
+                        "Pick a model or size of at most %d for an index", self.vt, dim, HNSW_MAX_DIM,
+                        HNSW_MAX_DIM)
+
+    def _vectors_to_write(self, r: SinkRecord) -> tuple[list[tuple[Any, str]], list[tuple[Any, str]], list]:
+        """Split the values to index into (changed, unchanged) and embed the changed ones."""
+        rows = vector_rows(r, self.include_unverified)
+        with self._conn.transaction():
+            stored = dict(self._conn.execute(f"SELECT path, content FROM {self.vt} WHERE job_id = %s",
+                                             (r.job_id,)).fetchall())
+        changed = [(v, text) for v, text in rows if stored.get(v.path) != text]
+        unchanged = [(v, text) for v, text in rows if stored.get(v.path) == text]
+        vectors = self.embed([text for _, text in changed]) if changed else []
+        return changed, unchanged, vectors
+
+    def _write_vectors(self, r: SinkRecord, changed: list, unchanged: list, vectors: list) -> None:
+        keep = [v.path for v, _ in changed + unchanged]
+        self._conn.execute(f"DELETE FROM {self.vt} WHERE job_id = %s AND NOT (path = ANY(%s::text[]))",
+                           (r.job_id, keep))
+        with self._conn.cursor() as cur:
+            if changed:
+                cur.executemany(
+                    f"INSERT INTO {self.vt} (job_id, path, document_id, doc_type, run_id, page, content, "
+                    "verified, embedding) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::vector) "
+                    "ON CONFLICT (job_id, path) DO UPDATE SET document_id = EXCLUDED.document_id, "
+                    "doc_type = EXCLUDED.doc_type, run_id = EXCLUDED.run_id, page = EXCLUDED.page, "
+                    "content = EXCLUDED.content, verified = EXCLUDED.verified, embedding = EXCLUDED.embedding",
+                    [(r.job_id, v.path, r.document_id, r.doc_type, r.run_id, v.page, text, v.verified,
+                      _literal(vec)) for (v, text), vec in zip(changed, vectors, strict=True)])
+            if unchanged:
+                cur.executemany(
+                    f"UPDATE {self.vt} SET document_id = %s, doc_type = %s, run_id = %s, page = %s, "
+                    "verified = %s WHERE job_id = %s AND path = %s",
+                    [(r.document_id, r.doc_type, r.run_id, v.page, v.verified, r.job_id, v.path)
+                     for v, _ in unchanged])
 
     def write(self, r: SinkRecord) -> None:
+        # Embed first: a slow or failing API must not hold a database transaction open.
+        vecs = self._vectors_to_write(r) if self.embed is not None else None
         with self._conn.transaction():
             self._conn.execute(f"""
                 INSERT INTO {self.t} (job_id, document_id, doc_type, status, result_id, route,
@@ -87,6 +185,12 @@ class PostgresTarget:
                         "page, quote, confidence, verified) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
                         [(r.job_id, v.path, v.label, v.value_text, v.value_number, v.page, v.quote,
                           v.confidence, v.verified) for v in r.values])
+            if vecs is not None:
+                self._write_vectors(r, *vecs)
+        if vecs:
+            telemetry.vectors(self.name, len(vecs[0]))
 
     def close(self) -> None:
         self._conn.close()
+        if self.embed is not None and hasattr(self.embed, "close"):
+            self.embed.close()

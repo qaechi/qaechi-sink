@@ -2,7 +2,8 @@
 
 Load finished [qaechi](https://qaechi.github.io/) jobs into the database you already run. The sink
 consumes result events from Kafka, fetches the values with their evidence from the parser, and
-writes them idempotently to **PostgreSQL** (Supabase, Neon, Amazon RDS), **MySQL** (MariaDB,
+writes them idempotently to **PostgreSQL** (Supabase, Neon, Amazon RDS; with **pgvector** evidence
+vectors for RAG if you want them), **MySQL** (MariaDB,
 Aurora), **MongoDB** (Atlas, DocumentDB), an **HTTPS webhook**, or as **Parquet** files in S3 or a
 folder.
 
@@ -35,6 +36,7 @@ Run one or more replicas; they share the consumer group `qaechi-sink`.
 | `QAECHI_SINK_TARGET` | Extra | What is written |
 |---|---|---|
 | `postgresql://...` (Supabase: add `?sslmode=require`) | `postgres` | Tables `qaechi_extractions` and `qaechi_extraction_values` |
+| `postgresql://...` with `QAECHI_SINK_VECTORS=on` | `vectors` | The same two tables, plus `qaechi_evidence_vectors` for search ([below](#evidence-vectors-pgvector)) |
 | `mysql://...` (`?ssl=true` for managed services) | `mysql` | The same two tables |
 | `mongodb://...` or `mongodb+srv://...` | `mongodb` | Collection `qaechi_extractions`, one document per job with the values embedded |
 | `https://...` | none | One signed `POST` per job |
@@ -112,6 +114,50 @@ WHERE j.status = 'succeeded' AND v.path = 'fields.total' AND v.verified;
 
 Credentials come from the usual AWS sources (environment, profile, instance or task role).
 
+### Evidence vectors (pgvector)
+
+With `QAECHI_SINK_VECTORS=on`, a PostgreSQL target also writes one embedding per verified value, so
+an assistant can find values by meaning and still cite the page and quote they came from. It needs
+the [pgvector](https://github.com/pgvector/pgvector) extension (Supabase, Neon, Amazon RDS and the
+qaechi stack images have it) and an OpenAI-compatible embeddings API: OpenAI, a vLLM, Ollama or
+LiteLLM server, or a gateway in front of another provider.
+
+```bash
+pip install "qaechi-sink[kafka,vectors]"
+
+export QAECHI_SINK_TARGET=postgresql://app:secret@db:5432/app
+export QAECHI_SINK_VECTORS=on
+export QAECHI_SINK_EMBEDDING_URL=https://api.openai.com/v1
+export QAECHI_SINK_EMBEDDING_MODEL=text-embedding-3-small
+export QAECHI_SINK_EMBEDDING_DIM=1536
+export QAECHI_SINK_EMBEDDING_API_KEY=...
+```
+
+`qaechi_evidence_vectors`: one row per indexed value.
+
+| Column | |
+|---|---|
+| `job_id`, `path` | primary key, as in `qaechi_extraction_values`; removed with the job |
+| `document_id`, `doc_type`, `run_id`, `page` | for filters and citations |
+| `content` | the embedded text: `invoice fields.total: 1200`, then the quote on the next line |
+| `verified` | always true unless `QAECHI_SINK_VECTORS_INCLUDE_UNVERIFIED=on` |
+| `embedding` | `vector(QAECHI_SINK_EMBEDDING_DIM)`, with an HNSW cosine index up to 2000 dimensions |
+
+```sql
+-- The five values closest to a question, with their evidence ($1 = the question's embedding)
+SELECT document_id, path, page, content, embedding <=> $1 AS distance
+FROM qaechi_evidence_vectors
+ORDER BY embedding <=> $1
+LIMIT 5;
+```
+
+Only values whose quote was found in the source are indexed, and values with no value are never
+indexed. All values of a job are embedded in one request, before the database transaction. A
+redelivered event, or a re-run with the same values, embeds nothing again; a failed re-run removes
+the job's vectors. An embeddings error is retried like a database error and then goes to the sink
+DLQ. The dimension is fixed when the table is created: to change models, use a new
+`QAECHI_SINK_TABLE_PREFIX` or drop the table.
+
 ### Webhook
 
 Each job is one `POST` with the job summary, the full extraction and the flattened values.
@@ -132,6 +178,23 @@ retried with backoff (`QAECHI_SINK_MAX_RETRIES`, default 5) and then copied to `
 with the reason in the `qaechi-error` header. The offset is committed only after the write or the
 DLQ copy, so nothing is lost when the database is down.
 
+## Metrics
+
+Install the `otel` extra and set `OTEL_EXPORTER_OTLP_ENDPOINT` (or `QAECHI_OTEL=on` for the SDK
+defaults) to export OpenTelemetry metrics; `QAECHI_OTEL=off` turns them off. Names as they appear in
+Prometheus or VictoriaMetrics:
+
+| Metric | Labels | |
+|---|---|---|
+| `qaechi_sink_records_total` | `target`, `outcome` | `written`, `skipped` or `dlq`. For Parquet, `written` means collected for the next flush |
+| `qaechi_sink_retries_total` | `target`, `stage` | failed `write` or `flush` attempts that are retried |
+| `qaechi_sink_flush_duration_seconds` | `target`, `reason` | batched targets: `size`, `time`, `rebalance` or `shutdown` |
+| `qaechi_sink_flush_events_total` | `target` | events that reached storage in those flushes |
+| `qaechi_sink_vectors_total` | `target` | evidence vectors embedded, a measure of embeddings API use |
+
+Consumer lag is not exported by the sink; read it from Kafka (`qaechi-sink` group) as for any
+consumer.
+
 ## Settings
 
 | Variable | Default | |
@@ -144,6 +207,12 @@ DLQ copy, so nothing is lost when the database is down.
 | `QAECHI_SINK_TABLE_PREFIX` | `qaechi_` | table and collection prefix |
 | `QAECHI_SINK_WEBHOOK_SECRET` | | HMAC key for webhook signatures |
 | `QAECHI_S3_ENDPOINT_URL` | | Parquet on MinIO, R2 or another S3-compatible store |
+| `QAECHI_SINK_VECTORS` | `off` | PostgreSQL: also write evidence vectors (pgvector) |
+| `QAECHI_SINK_VECTORS_INCLUDE_UNVERIFIED` | `off` | also index values whose quote was not found |
+| `QAECHI_SINK_EMBEDDING_URL` | | embeddings API base, e.g. `https://api.openai.com/v1` (required with vectors) |
+| `QAECHI_SINK_EMBEDDING_MODEL` | | model name (required with vectors) |
+| `QAECHI_SINK_EMBEDDING_DIM` | | vector size of that model (required with vectors) |
+| `QAECHI_SINK_EMBEDDING_API_KEY` | | sent as a Bearer token |
 | `QAECHI_SINK_MAX_RETRIES` | `5` | retries before the DLQ |
 | `QAECHI_SINK_BATCH_SIZE` | `5000` | batched targets: flush after this many events |
 | `QAECHI_SINK_BATCH_SECONDS` | `60` | batched targets: or when the oldest held event is this old |
@@ -151,6 +220,7 @@ DLQ copy, so nothing is lost when the database is down.
 | `QAECHI_SINK_TOPIC_DLQ` | `qaechi.sink.dlq` | |
 | `QAECHI_SINK_GROUP_ID` | `qaechi-sink` | |
 | `QAECHI_KAFKA_CONF_*` | | any librdkafka setting, e.g. SASL for Amazon MSK |
+| `QAECHI_OTEL`, `OTEL_EXPORTER_OTLP_ENDPOINT` | | metrics ([above](#metrics)) |
 
 Another database? Implement the four-method `Target` protocol in `qaechi.sink.targets` and pass it
 to `qaechi.sink.runner.run(target=...)`.

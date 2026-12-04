@@ -1,7 +1,8 @@
 # qaechi-sink
 
 끝난 [qaechi](https://qaechi.github.io/) 작업을 이미 운영 중인 데이터베이스로 적재합니다. Kafka에서 결과
-이벤트를 받아 parser에서 값과 근거를 가져온 뒤, **PostgreSQL**(Supabase, Neon, Amazon RDS),
+이벤트를 받아 parser에서 값과 근거를 가져온 뒤, **PostgreSQL**(Supabase, Neon, Amazon RDS. 원하면 RAG용
+**pgvector** 근거 벡터까지),
 **MySQL**(MariaDB, Aurora), **MongoDB**(Atlas, DocumentDB), **HTTPS webhook**에 멱등하게 쓰거나,
 S3나 폴더에 **Parquet** 파일로 씁니다.
 
@@ -34,6 +35,7 @@ qaechi-sink run
 | `QAECHI_SINK_TARGET` | Extra | 쓰는 곳 |
 |---|---|---|
 | `postgresql://...` (Supabase는 `?sslmode=require`) | `postgres` | `qaechi_extractions`, `qaechi_extraction_values` 테이블 |
+| `postgresql://...` + `QAECHI_SINK_VECTORS=on` | `vectors` | 같은 두 테이블과 검색용 `qaechi_evidence_vectors`([아래](#근거-벡터-pgvector)) |
 | `mysql://...` (관리형 서비스는 `?ssl=true`) | `mysql` | 같은 두 테이블 |
 | `mongodb://...` 또는 `mongodb+srv://...` | `mongodb` | `qaechi_extractions` 컬렉션. 작업당 문서 하나, 값은 내장 |
 | `https://...` | 없음 | 작업마다 서명된 `POST` 하나 |
@@ -108,6 +110,48 @@ WHERE j.status = 'succeeded' AND v.path = 'fields.total' AND v.verified;
 
 자격 증명은 일반적인 AWS 방식(환경 변수, 프로필, 인스턴스나 태스크 역할)으로 읽습니다.
 
+### 근거 벡터 (pgvector)
+
+`QAECHI_SINK_VECTORS=on`이면 PostgreSQL 대상이 검증된 값마다 임베딩을 하나씩 더 씁니다. 그러면
+어시스턴트가 값을 의미로 찾으면서도 그 값이 나온 페이지와 인용문을 그대로 근거로 댈 수 있습니다.
+[pgvector](https://github.com/pgvector/pgvector) 확장(Supabase, Neon, Amazon RDS, qaechi 스택 이미지에 있음)과
+OpenAI 호환 임베딩 API(OpenAI, vLLM, Ollama, LiteLLM 서버, 다른 공급자 앞의 게이트웨이)가 필요합니다.
+
+```bash
+pip install "qaechi-sink[kafka,vectors]"
+
+export QAECHI_SINK_TARGET=postgresql://app:secret@db:5432/app
+export QAECHI_SINK_VECTORS=on
+export QAECHI_SINK_EMBEDDING_URL=https://api.openai.com/v1
+export QAECHI_SINK_EMBEDDING_MODEL=text-embedding-3-small
+export QAECHI_SINK_EMBEDDING_DIM=1536
+export QAECHI_SINK_EMBEDDING_API_KEY=...
+```
+
+`qaechi_evidence_vectors`: 색인한 값마다 한 행.
+
+| 컬럼 | |
+|---|---|
+| `job_id`, `path` | 기본 키. `qaechi_extraction_values`와 같고, 작업이 지워지면 함께 지워짐 |
+| `document_id`, `doc_type`, `run_id`, `page` | 필터와 인용용 |
+| `content` | 임베딩한 텍스트. `invoice fields.total: 1200` 다음 줄에 인용문 |
+| `verified` | `QAECHI_SINK_VECTORS_INCLUDE_UNVERIFIED=on`이 아니면 항상 true |
+| `embedding` | `vector(QAECHI_SINK_EMBEDDING_DIM)`. 2000차원까지 HNSW 코사인 색인 |
+
+```sql
+-- 질문과 가장 가까운 값 5개와 그 근거 ($1 = 질문의 임베딩)
+SELECT document_id, path, page, content, embedding <=> $1 AS distance
+FROM qaechi_evidence_vectors
+ORDER BY embedding <=> $1
+LIMIT 5;
+```
+
+원문에서 인용문이 확인된 값만 색인하고, 값이 없는 항목은 색인하지 않습니다. 한 작업의 값은 DB
+트랜잭션 전에 요청 한 번으로 임베딩합니다. 다시 전달된 이벤트나 같은 값으로 다시 돌린 작업은 다시
+임베딩하지 않고, 실패로 끝난 재실행은 그 작업의 벡터를 지웁니다. 임베딩 오류는 DB 오류처럼 재시도한 뒤
+sink DLQ로 갑니다. 차원은 테이블을 만들 때 정해지므로, 모델을 바꾸려면 새 `QAECHI_SINK_TABLE_PREFIX`를
+쓰거나 테이블을 지우세요.
+
 ### Webhook
 
 작업마다 요약, 전체 추출 결과, 펼친 값을 담은 `POST` 하나를 보냅니다.
@@ -128,6 +172,22 @@ backoff로 재시도하고(`QAECHI_SINK_MAX_RETRIES`, 기본 5), 그래도 안 �
 `qaechi.sink.dlq`로 보냅니다. 오프셋은 쓰기나 DLQ 복사가 끝난 뒤에만 commit하므로 DB가 내려가도 잃는
 것이 없습니다.
 
+## 지표
+
+`otel` extra를 설치하고 `OTEL_EXPORTER_OTLP_ENDPOINT`를 설정하면(SDK 기본값을 쓰려면 `QAECHI_OTEL=on`)
+OpenTelemetry 지표를 내보냅니다. `QAECHI_OTEL=off`로 끕니다. 이름은 Prometheus나 VictoriaMetrics에서
+보이는 형태입니다.
+
+| 지표 | 레이블 | |
+|---|---|---|
+| `qaechi_sink_records_total` | `target`, `outcome` | `written`, `skipped`, `dlq`. Parquet에서 `written`은 다음 flush를 위해 모았다는 뜻 |
+| `qaechi_sink_retries_total` | `target`, `stage` | 재시도하는 `write` 또는 `flush` 실패 |
+| `qaechi_sink_flush_duration_seconds` | `target`, `reason` | 묶음 대상: `size`, `time`, `rebalance`, `shutdown` |
+| `qaechi_sink_flush_events_total` | `target` | 그 flush로 저장소에 쓴 이벤트 |
+| `qaechi_sink_vectors_total` | `target` | 임베딩한 근거 벡터 수. 임베딩 API 사용량 지표 |
+
+consumer 지연은 sink가 내보내지 않습니다. 다른 consumer처럼 Kafka(`qaechi-sink` 그룹)에서 보세요.
+
 ## 설정
 
 | 변수 | 기본값 | |
@@ -140,6 +200,12 @@ backoff로 재시도하고(`QAECHI_SINK_MAX_RETRIES`, 기본 5), 그래도 안 �
 | `QAECHI_SINK_TABLE_PREFIX` | `qaechi_` | 테이블과 컬렉션 접두사 |
 | `QAECHI_SINK_WEBHOOK_SECRET` | | webhook 서명용 HMAC 키 |
 | `QAECHI_S3_ENDPOINT_URL` | | MinIO, R2 같은 S3 호환 저장소에 Parquet을 쓸 때 |
+| `QAECHI_SINK_VECTORS` | `off` | PostgreSQL: 근거 벡터(pgvector)도 기록 |
+| `QAECHI_SINK_VECTORS_INCLUDE_UNVERIFIED` | `off` | 인용문이 확인되지 않은 값도 색인 |
+| `QAECHI_SINK_EMBEDDING_URL` | | 임베딩 API 주소. 예: `https://api.openai.com/v1`(벡터 사용 시 필수) |
+| `QAECHI_SINK_EMBEDDING_MODEL` | | 모델 이름(벡터 사용 시 필수) |
+| `QAECHI_SINK_EMBEDDING_DIM` | | 그 모델의 벡터 크기(벡터 사용 시 필수) |
+| `QAECHI_SINK_EMBEDDING_API_KEY` | | Bearer 토큰으로 보냄 |
 | `QAECHI_SINK_MAX_RETRIES` | `5` | DLQ로 보내기 전 재시도 횟수 |
 | `QAECHI_SINK_BATCH_SIZE` | `5000` | 묶음 대상: 이벤트가 이만큼 모이면 flush |
 | `QAECHI_SINK_BATCH_SECONDS` | `60` | 묶음 대상: 또는 가장 오래된 이벤트가 이만큼 지나면 flush |
@@ -147,6 +213,7 @@ backoff로 재시도하고(`QAECHI_SINK_MAX_RETRIES`, 기본 5), 그래도 안 �
 | `QAECHI_SINK_TOPIC_DLQ` | `qaechi.sink.dlq` | |
 | `QAECHI_SINK_GROUP_ID` | `qaechi-sink` | |
 | `QAECHI_KAFKA_CONF_*` | | librdkafka 설정. 예: Amazon MSK의 SASL |
+| `QAECHI_OTEL`, `OTEL_EXPORTER_OTLP_ENDPOINT` | | 지표([위](#지표)) |
 
 다른 DB가 필요하면 `qaechi.sink.targets`의 메서드 4개짜리 `Target` 프로토콜을 구현해
 `qaechi.sink.runner.run(target=...)`에 넘기세요.
