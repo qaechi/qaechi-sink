@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/qaechi/qaechi-sink/compare/qaechi-sink-v1.2.0...qaechi-sink-v1.3.0) (2026-12-04)
+
+
+### Features
+
+* add OTel metrics and pgvector evidence vectors ([#11](https://github.com/qaechi/qaechi-sink/issues/11)) ([a9b3b92](https://github.com/qaechi/qaechi-sink/commit/a9b3b927e606dfb5ce2eca0c99ce6d5365219f58))
+
 ## [1.2.0](https://github.com/qaechi/qaechi-sink/compare/qaechi-sink-v1.1.0...qaechi-sink-v1.2.0) (2026-12-03)
 
 
