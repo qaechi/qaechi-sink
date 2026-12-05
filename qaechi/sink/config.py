@@ -135,6 +135,16 @@ def group_id() -> str:
     return _get("QAECHI_SINK_GROUP_ID") or "qaechi-sink"
 
 
+def health_port() -> int | None:
+    # Optional health port of `qaechi-sink run` (health.py). Off when unset.
+    port = _int("QAECHI_HEALTH_PORT", 0)
+    return port if 0 < port < 65536 else None
+
+
+def health_host() -> str:
+    return _get("QAECHI_HEALTH_HOST") or "0.0.0.0"
+
+
 def kafka_conf() -> dict[str, str]:
     """QAECHI_KAFKA_CONF_SECURITY_PROTOCOL=SASL_SSL becomes security.protocol=SASL_SSL."""
     conf: dict[str, str] = {}
