@@ -30,6 +30,29 @@ qaechi-sink run
 
 복제본을 여러 개 띄우면 consumer group `qaechi-sink`를 함께 씁니다.
 
+## 컨테이너 이미지
+
+```bash
+docker run --env-file .env ghcr.io/qaechi/sink:1.3
+```
+
+같은 버전의 PyPI 릴리스를 모든 extra(`all`)와 함께 설치해 linux/amd64, linux/arm64용으로 빌드하며,
+non-root 사용자(uid 10001)로 실행됩니다. 태그 `1.3.x`, `1.3`, `1`은 가장 최근 빌드를 가리킵니다.
+`1.3.x-r1`은 바뀌지 않고, 새 베이스 이미지로 다시 빌드하면 다음 리비전(`-r2`)이 붙습니다. `latest`는 없습니다.
+
+모든 이미지는 cosign(keyless)으로 서명되고 빌드 출처 증명과 SBOM이 함께 올라갑니다.
+
+```bash
+cosign verify ghcr.io/qaechi/sink:1.3 \
+  --certificate-identity https://github.com/qaechi/qaechi-sink/.github/workflows/image.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/qaechi/sink:1.3 --repo qaechi/qaechi-sink
+```
+
+이 저장소에서 직접 빌드하려면 `docker build -t qaechi-sink .`을 실행합니다(`--build-arg EXTRAS=...`로
+extra 선택). Kafka, PostgreSQL, parser worker, sink, batch, Grafana까지 한 번에 기동하려면
+[qaechi-stack](https://github.com/qaechi/qaechi-stack)을 사용합니다.
+
 ## 적재 대상
 
 | `QAECHI_SINK_TARGET` | Extra | 쓰는 곳 |
