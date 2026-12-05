@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/qaechi/qaechi-sink/compare/qaechi-sink-v1.3.0...qaechi-sink-v1.4.0) (2026-12-05)
+
+
+### Features
+
+* add JSON logs with job IDs and outcomes and a health port ([#16](https://github.com/qaechi/qaechi-sink/issues/16)) ([bf8ebb7](https://github.com/qaechi/qaechi-sink/commit/bf8ebb76fc0a7b4e0020f4644db2d8d457a833f0))
+
 ## [1.3.0](https://github.com/qaechi/qaechi-sink/compare/qaechi-sink-v1.2.0...qaechi-sink-v1.3.0) (2026-12-04)
 
 
