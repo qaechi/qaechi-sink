@@ -211,6 +211,21 @@ OpenTelemetry 지표를 내보냅니다. `QAECHI_OTEL=off`로 끕니다. 이름�
 
 consumer 지연은 sink가 내보내지 않습니다. 다른 consumer처럼 Kafka(`qaechi-sink` 그룹)에서 보세요.
 
+## 로그
+
+기본은 일반 텍스트입니다. `QAECHI_LOG_FORMAT=json`이면 한 줄에 JSON 객체 하나를
+[ECS](https://www.elastic.co/docs/reference/ecs) 필드 이름으로 남깁니다. 이벤트마다 남는 줄에는 `job.id`,
+`run.id`, `document.id`, `target`, `outcome`, Kafka offset이 들어갑니다.
+
+```json
+{"@timestamp": "2026-12-05T08:00:02.031Z", "log.level": "info", "log.logger": "qaechi.sink.runner",
+ "message": "job 7f3c...: written", "service.name": "qaechi-sink", "service.version": "1.4.0",
+ "process.pid": 7, "target": "postgres", "kafka.partition": "3", "kafka.offset": "1520",
+ "job.id": "7f3c...", "run.id": "nightly-2026-12-05", "document.id": "inv-001", "outcome": "written"}
+```
+
+로그는 stderr로 나가며 추출 값과 인용문은 남기지 않습니다.
+
 ## 설정
 
 | 변수 | 기본값 | |
@@ -237,6 +252,10 @@ consumer 지연은 sink가 내보내지 않습니다. 다른 consumer처럼 Kafk
 | `QAECHI_SINK_GROUP_ID` | `qaechi-sink` | |
 | `QAECHI_KAFKA_CONF_*` | | librdkafka 설정. 예: Amazon MSK의 SASL |
 | `QAECHI_OTEL`, `OTEL_EXPORTER_OTLP_ENDPOINT` | | 지표([위](#지표)) |
+| `QAECHI_LOG_FORMAT` | `text` | `json`이면 한 줄에 JSON 객체 하나([로그](#로그)) |
+| `QAECHI_LOG_LEVEL` | `info` | `debug`, `info`, `warning`, `error` |
+| `QAECHI_HEALTH_PORT` | | health 포트. `GET /health`는 sink가 소비를 시작했으면 200, 아니면 503 |
+| `QAECHI_HEALTH_HOST` | `0.0.0.0` | health 포트의 주소 |
 
 다른 DB가 필요하면 `qaechi.sink.targets`의 메서드 4개짜리 `Target` 프로토콜을 구현해
 `qaechi.sink.runner.run(target=...)`에 넘기세요.

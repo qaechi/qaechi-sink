@@ -15,6 +15,10 @@ back per partition and committed after the target's flush(): every QAECHI_SINK_B
 events, when the oldest held event is QAECHI_SINK_BATCH_SECONDS old, when partitions are taken
 away in a rebalance, and on shutdown. A flush that keeps failing stops the sink without committing,
 so the events are read again on restart.
+
+Log lines of an event carry job.id, run.id, document.id, target and outcome (logs.py).
+QAECHI_HEALTH_PORT starts a health endpoint (health.py): 200 once the sink has subscribed, 503
+before that and while it stops.
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ from typing import Any
 from pydantic import ValidationError
 from qaechi.contracts import Extraction, ResultEvent
 
-from . import config, telemetry
+from . import config, health, logs, telemetry
 from .record import build
 from .targets import Target, is_batched, open_target
 from .targets.webhook import PermanentError
@@ -59,15 +63,26 @@ def handle(value: bytes | None, headers: list[tuple[str, bytes]] | None, *, targ
            fetch: Fetch | None, dlq: Publish, sleep: Callable[[float], None] = time.sleep,
            max_retries: int | None = None, include_failed: bool | None = None) -> str:
     """Process one result event. Returns the outcome; raises only if the DLQ is unreachable."""
-    retries = config.max_retries() if max_retries is None else max_retries
-    failed_too = config.include_failed() if include_failed is None else include_failed
     try:
         event = ResultEvent.model_validate_json(value or b"")
     except ValidationError as exc:
-        dlq(value or b"", [*(headers or []), ("qaechi-error",
-                                              f"unreadable result event: {exc.error_count()} error(s)".encode())])
+        reason = f"unreadable result event: {exc.error_count()} error(s)"
+        log.warning("%s, sent to the sink DLQ", reason, extra=logs.fields(outcome="dlq"))
+        dlq(value or b"", [*(headers or []), ("qaechi-error", reason.encode())])
         return "dlq"
 
+    with logs.context(job_id=event.job_id, run_id=event.run_id, document_id=event.document_id):
+        outcome = _deliver(event, value, headers, target=target, fetch=fetch, dlq=dlq, sleep=sleep,
+                           max_retries=max_retries, include_failed=include_failed)
+        log.info("job %s: %s", event.job_id, outcome, extra=logs.fields(outcome=outcome))
+        return outcome
+
+
+def _deliver(event: ResultEvent, value: bytes | None, headers: list[tuple[str, bytes]] | None, *,
+             target: Target, fetch: Fetch | None, dlq: Publish, sleep: Callable[[float], None],
+             max_retries: int | None, include_failed: bool | None) -> str:
+    retries = config.max_retries() if max_retries is None else max_retries
+    failed_too = config.include_failed() if include_failed is None else include_failed
     if event.status == "failed" and not failed_too:
         return "skipped"
 
@@ -208,6 +223,13 @@ def run(target: Target | None = None, stop: Callable[[], bool] | None = None) ->
         signal.signal(signal.SIGINT, on_signal)
         stop = lambda: stopping["now"]  # noqa: E731
 
+    ready = {"subscribed": False}
+    port = config.health_port()
+    server = None
+    if port is not None:
+        server = health.serve(port, lambda: (ready["subscribed"] and not stop(), {"target": target.name}),
+                              host=config.health_host())
+
     committer = Committer(consumer, target)
     # Batched targets that name files after Kafka offsets (parquet) get each event's position.
     position = getattr(target, "position", None) if committer.batched else None
@@ -217,6 +239,7 @@ def run(target: Target | None = None, stop: Callable[[], bool] | None = None) ->
     log.info("sink: %s -> %s%s", config.topic_results(), target.name,
              f" (batches of {committer.batch_size} events or {committer.batch_seconds}s)"
              if committer.batched else "")
+    ready["subscribed"] = True
     try:
         while not stop():
             msg = consumer.poll(1.0)
@@ -232,12 +255,15 @@ def run(target: Target | None = None, stop: Callable[[], bool] | None = None) ->
                 continue
             if position is not None:
                 position(msg.topic(), msg.partition(), msg.offset())
-            outcome = handle(msg.value(), msg.headers(), target=target, fetch=fetch, dlq=dlq)
+            with logs.context(target=target.name, kafka_partition=msg.partition(), kafka_offset=msg.offset()):
+                outcome = handle(msg.value(), msg.headers(), target=target, fetch=fetch, dlq=dlq)
             telemetry.record(target.name, outcome)
-            log.info("%s offset %d: %s", msg.topic(), msg.offset(), outcome)
             committer.done(msg)
         committer.flush()
     finally:
+        ready["subscribed"] = False
+        if server is not None:
+            server.shutdown()
         consumer.close()
         target.close()
         telemetry.shutdown()

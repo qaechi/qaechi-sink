@@ -219,6 +219,21 @@ Prometheus or VictoriaMetrics:
 Consumer lag is not exported by the sink; read it from Kafka (`qaechi-sink` group) as for any
 consumer.
 
+## Logs
+
+Plain text by default. With `QAECHI_LOG_FORMAT=json` every line is one JSON object with
+[ECS](https://www.elastic.co/docs/reference/ecs) field names; the line for each event carries
+`job.id`, `run.id`, `document.id`, `target`, `outcome` and the Kafka offset:
+
+```json
+{"@timestamp": "2026-12-05T08:00:02.031Z", "log.level": "info", "log.logger": "qaechi.sink.runner",
+ "message": "job 7f3c...: written", "service.name": "qaechi-sink", "service.version": "1.4.0",
+ "process.pid": 7, "target": "postgres", "kafka.partition": "3", "kafka.offset": "1520",
+ "job.id": "7f3c...", "run.id": "nightly-2026-12-05", "document.id": "inv-001", "outcome": "written"}
+```
+
+Logs go to stderr and never contain extracted values or quotes.
+
 ## Settings
 
 | Variable | Default | |
@@ -245,6 +260,10 @@ consumer.
 | `QAECHI_SINK_GROUP_ID` | `qaechi-sink` | |
 | `QAECHI_KAFKA_CONF_*` | | any librdkafka setting, e.g. SASL for Amazon MSK |
 | `QAECHI_OTEL`, `OTEL_EXPORTER_OTLP_ENDPOINT` | | metrics ([above](#metrics)) |
+| `QAECHI_LOG_FORMAT` | `text` | `json`: one JSON object per line ([logs](#logs)) |
+| `QAECHI_LOG_LEVEL` | `info` | `debug`, `info`, `warning` or `error` |
+| `QAECHI_HEALTH_PORT` | | health port: `GET /health` answers 200 once the sink consumes, 503 otherwise |
+| `QAECHI_HEALTH_HOST` | `0.0.0.0` | address of the health port |
 
 Another database? Implement the four-method `Target` protocol in `qaechi.sink.targets` and pass it
 to `qaechi.sink.runner.run(target=...)`.

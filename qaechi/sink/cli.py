@@ -45,7 +45,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("run", help="consume result events and write them").set_defaults(func=_run)
     sub.add_parser("check", help="connect and create tables").set_defaults(func=_check)
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    from . import logs
+
+    logs.setup(logging.INFO)  # QAECHI_LOG_FORMAT=json|text, QAECHI_LOG_LEVEL (logs.py)
     try:
         return args.func(args)
     except config.MissingConfig as exc:
