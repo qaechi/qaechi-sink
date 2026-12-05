@@ -87,6 +87,17 @@ jobs:
           pytest tests/test_targets_integration.py -rs | tee /tmp/it.txt
           ! grep -q "skipped" /tmp/it.txt
 
+  # The Dockerfile that image.yml publishes, built from this checkout.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Docker image builds and starts
+        run: |
+          docker build -t qaechi-sink:ci .
+          docker run --rm qaechi-sink:ci qaechi-sink --version
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10

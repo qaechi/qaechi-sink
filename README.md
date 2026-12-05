@@ -31,6 +31,30 @@ qaechi-sink run
 
 Run one or more replicas; they share the consumer group `qaechi-sink`.
 
+## Container image
+
+```bash
+docker run --env-file .env ghcr.io/qaechi/sink:1.3
+```
+
+Built from the PyPI release of the same version with every extra (`all`), for linux/amd64 and
+linux/arm64, running as a non-root user (uid 10001). Tags: `1.3.x`, `1.3` and `1` point to the
+newest build. `1.3.x-r1` never changes; a rebuild on a newer base image gets the next revision
+(`-r2`). There is no `latest`.
+
+Every image is signed with cosign (keyless) and carries build provenance and an SBOM:
+
+```bash
+cosign verify ghcr.io/qaechi/sink:1.3 \
+  --certificate-identity https://github.com/qaechi/qaechi-sink/.github/workflows/image.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/qaechi/sink:1.3 --repo qaechi/qaechi-sink
+```
+
+To build from this checkout: `docker build -t qaechi-sink .` (`--build-arg EXTRAS=...` to choose the
+extras). For the whole stack (Kafka, PostgreSQL, parser workers, sink, batch, Grafana) use
+[qaechi-stack](https://github.com/qaechi/qaechi-stack).
+
 ## Targets
 
 | `QAECHI_SINK_TARGET` | Extra | What is written |
