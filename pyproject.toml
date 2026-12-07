@@ -22,7 +22,7 @@ classifiers = [
   "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
-  "qaechi-contracts>=1.1,<2",
+  "qaechi-contracts>=1.2,<2",
   "httpx>=0.29,<1",
 ]
 

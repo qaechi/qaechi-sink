@@ -36,6 +36,7 @@ class MongoTarget:
             "result_id": r.result_id, "route": r.route, "groundedness": r.groundedness,
             "error": r.error, "attempts": r.attempts, "finished_at": r.finished_at,
             "extraction": r.extraction, "values": [asdict(v) for v in r.values],
+            "source_url": r.source_url,
             "written_at": datetime.now(timezone.utc),
         }, upsert=True)
 

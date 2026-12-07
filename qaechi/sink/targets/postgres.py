@@ -4,6 +4,9 @@
 
 Tables (prefix configurable): {prefix}extractions (one row per job) and
 {prefix}extraction_values (one row per value, with page, quote and verified flag).
+Columns added after a table was created (contracts 1.2: extractions.source_url,
+extraction_values.locator) are added on start with ADD COLUMN; without the right to alter the
+tables the sink logs a warning and writes without them.
 On Supabase, enable Row Level Security on both tables before exposing them through the API.
 
 With QAECHI_SINK_VECTORS=on a third table, {prefix}evidence_vectors, holds one pgvector embedding
@@ -49,6 +52,8 @@ class PostgresTarget:
         self.vt = f"{prefix}evidence_vectors"
         # embed(texts) -> vectors, with .dim; None = no evidence vectors.
         self.embed, self.include_unverified = embed, include_unverified
+        # False when the tables lack the contracts 1.2 columns and could not be altered.
+        self.web_columns = True
 
     def prepare(self) -> None:
         with self._conn.transaction():
@@ -66,7 +71,8 @@ class PostgresTarget:
                     attempts     integer NOT NULL DEFAULT 0,
                     finished_at  timestamptz,
                     extraction   jsonb,
-                    written_at   timestamptz NOT NULL DEFAULT now()
+                    written_at   timestamptz NOT NULL DEFAULT now(),
+                    source_url   text
                 )""")
             self._conn.execute(f"""
                 CREATE INDEX IF NOT EXISTS {self.t}_document_idx
@@ -82,10 +88,35 @@ class PostgresTarget:
                     quote        text,
                     confidence   real NOT NULL,
                     verified     boolean NOT NULL,
+                    locator      text,
                     PRIMARY KEY (job_id, path)
                 )""")
+            self.web_columns = self._add_columns()
             if self.embed is not None:
                 self._prepare_vectors()
+
+    def _missing(self, table: str, column: str) -> bool:
+        return self._conn.execute(
+            "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(%s) AND attname = %s "
+            "AND NOT attisdropped", (table, column)).fetchone() is None
+
+    def _add_columns(self) -> bool:
+        """Tables created by sink 1.4 or older lack the contracts 1.2 columns: add them."""
+        wanted = [(self.t, "source_url"), (self.v, "locator")]
+        missing = [(t, c) for t, c in wanted if self._missing(t, c)]
+        if not missing:
+            return True
+        try:
+            with self._conn.transaction():  # a savepoint inside prepare's transaction
+                for table, column in missing:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} text")
+        except Exception as exc:  # noqa: BLE001 - no ALTER right: keep writing the old columns
+            log.warning("could not add %s (%s: %s); writing without them. Ask an admin to run: %s",
+                        ", ".join(f"{t}.{c}" for t, c in missing), type(exc).__name__, exc,
+                        "; ".join(f"ALTER TABLE {t} ADD COLUMN {c} text" for t, c in missing))
+            return False
+        log.info("added %s", ", ".join(f"{t}.{c}" for t, c in missing))
+        return True
 
     def _prepare_vectors(self) -> None:
         dim = self.embed.dim
@@ -163,28 +194,34 @@ class PostgresTarget:
     def write(self, r: SinkRecord) -> None:
         # Embed first: a slow or failing API must not hold a database transaction open.
         vecs = self._vectors_to_write(r) if self.embed is not None else None
+        web = self.web_columns
         with self._conn.transaction():
             self._conn.execute(f"""
                 INSERT INTO {self.t} (job_id, document_id, doc_type, status, result_id, route,
-                                      groundedness, error, attempts, finished_at, extraction)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                      groundedness, error, attempts, finished_at, extraction
+                                      {", source_url" if web else ""})
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s{", %s" if web else ""})
                 ON CONFLICT (job_id) DO UPDATE SET
                     status = EXCLUDED.status, result_id = EXCLUDED.result_id,
                     route = EXCLUDED.route, groundedness = EXCLUDED.groundedness,
                     error = EXCLUDED.error, attempts = EXCLUDED.attempts,
                     finished_at = EXCLUDED.finished_at, extraction = EXCLUDED.extraction,
+                    {"source_url = EXCLUDED.source_url," if web else ""}
                     written_at = now()""",
                 (r.job_id, r.document_id, r.doc_type, r.status, r.result_id, r.route,
                  r.groundedness, r.error, r.attempts, r.finished_at,
-                 self._jsonb(r.extraction) if r.extraction is not None else None))
+                 self._jsonb(r.extraction) if r.extraction is not None else None,
+                 *((r.source_url,) if web else ())))
             self._conn.execute(f"DELETE FROM {self.v} WHERE job_id = %s", (r.job_id,))
             if r.values:
                 with self._conn.cursor() as cur:
                     cur.executemany(
                         f"INSERT INTO {self.v} (job_id, path, label, value_text, value_number, "
-                        "page, quote, confidence, verified) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                        f"page, quote, confidence, verified{', locator' if web else ''}) "
+                        f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s{', %s' if web else ''})",
                         [(r.job_id, v.path, v.label, v.value_text, v.value_number, v.page, v.quote,
-                          v.confidence, v.verified) for v in r.values])
+                          v.confidence, v.verified, *((v.locator,) if web else ()))
+                         for v in r.values])
             if vecs is not None:
                 self._write_vectors(r, *vecs)
         if vecs:

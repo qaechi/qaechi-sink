@@ -81,6 +81,7 @@ them through the Supabase API.
 | `status` | `succeeded` or `failed` |
 | `result_id`, `route`, `groundedness`, `error`, `attempts`, `finished_at` | from the result event |
 | `extraction` | the full result as JSON, including notes and payload |
+| `source_url` | where the document was published (`sourceUrl`, web pages) |
 
 `qaechi_extraction_values`: one row per value, ready to query.
 
@@ -91,6 +92,11 @@ them through the Supabase API.
 | `value_text`, `value_number` | the value; numbers also in `value_number` |
 | `page`, `quote` | the evidence |
 | `confidence`, `verified` | `verified` = it has a quote and the quote was found in the source |
+| `locator` | where the quote sits in a web page: `#anchor` or CSS path; empty for paged formats |
+
+Tables created by an older sink get `source_url` and `locator` on start (`ALTER TABLE ... ADD COLUMN`).
+If the database user may not alter the tables, the sink logs the statements to run and writes without
+the two columns. MongoDB documents carry `source_url` and `values[].locator`.
 
 ```sql
 -- Latest verified totals per document
@@ -111,7 +117,8 @@ any lake engine:
 ```
 
 The columns are those of the two tables above, plus `run_id`, `error_code` and `written_at` (and
-`document_id`, `doc_type`, `run_id` on each value row). `run_id` is the batch run the job belongs to;
+`document_id`, `doc_type`, `run_id` on each value row). Files written by sink 1.4 or older have no
+`source_url` or `locator`; read across them with `union_by_name` (DuckDB) or schema merging. `run_id` is the batch run the job belongs to;
 jobs sent on their own go under `run_id=_none`, which readers using the path also show as `_none`; `date` is the UTC day the file was written.
 Partition values are URL-encoded, as Hive-style readers expect.
 

@@ -105,6 +105,7 @@ class ParquetTarget:
             "finished_at": record.finished_at,
             "extraction": json.dumps(record.extraction, ensure_ascii=False)
             if record.extraction is not None else None,
+            "source_url": record.source_url,
         })
         values = self._rows.setdefault(("extraction_values", part, topic, partition), [])
         for v in record.values:
@@ -113,6 +114,7 @@ class ParquetTarget:
                 "doc_type": record.doc_type, "run_id": record.run_id, "path": v.path,
                 "label": v.label, "value_text": v.value_text, "value_number": v.value_number,
                 "page": v.page, "quote": v.quote, "confidence": v.confidence, "verified": v.verified,
+                "locator": v.locator,
             })
 
     def flush(self) -> None:
@@ -177,6 +179,8 @@ def EXTRACTIONS(pa: Any) -> Any:  # noqa: N802 - a schema, read like a constant
         ("error_code", pa.string()), ("attempts", pa.int32()),
         ("finished_at", pa.timestamp("us", tz="UTC")), ("extraction", pa.string()),
         ("written_at", pa.timestamp("us", tz="UTC")),
+        # contracts 1.2. Files written by sink 1.4 or older lack it: read with union_by_name.
+        ("source_url", pa.string()),
     ])
 
 
@@ -187,4 +191,5 @@ def VALUES(pa: Any) -> Any:  # noqa: N802
         ("value_text", pa.string()), ("value_number", pa.float64()), ("page", pa.int32()),
         ("quote", pa.string()), ("confidence", pa.float64()), ("verified", pa.bool_()),
         ("written_at", pa.timestamp("us", tz="UTC")),
+        ("locator", pa.string()),  # contracts 1.2
     ])

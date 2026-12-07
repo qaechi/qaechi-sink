@@ -19,6 +19,9 @@ class ValueRow:
     quote: str | None
     confidence: float
     verified: bool               # has a quote, and the quote was found in the source
+    # contracts 1.2 (parser 2.9+): where the quote sits in a document without fixed pages,
+    # such as an HTML #anchor. None for paged formats and older parsers.
+    locator: str | None = None
 
 
 @dataclass(frozen=True)
@@ -38,12 +41,15 @@ class SinkRecord:
     # contracts 1.1 (parser 2.6+); None from older workers.
     error_code: str | None = None
     run_id: str | None = None
+    # contracts 1.2: where the document was published (Extraction.sourceUrl).
+    source_url: str | None = None
 
     def summary(self) -> dict[str, Any]:
         return {"jobId": self.job_id, "documentId": self.document_id, "docType": self.doc_type,
                 "status": self.status, "resultId": self.result_id, "route": self.route,
                 "groundedness": self.groundedness, "error": self.error,
                 "errorCode": self.error_code, "runId": self.run_id,
+                "sourceUrl": self.source_url,
                 "attempts": self.attempts,
                 "finishedAt": self.finished_at.isoformat() if self.finished_at else None}
 
@@ -56,7 +62,8 @@ def _row(path: str, fv: FieldValue, missing: set[str], label: str | None = None)
                     value_text=None if value is None else str(value), value_number=number,
                     page=prov.page if prov else None, quote=prov.quote if prov else None,
                     confidence=fv.confidence,
-                    verified=prov is not None and value is not None and path not in missing)
+                    verified=prov is not None and value is not None and path not in missing,
+                    locator=getattr(prov, "locator", None) if prov else None)
 
 
 def build(event: ResultEvent, extraction: Extraction | None) -> SinkRecord:
@@ -75,7 +82,8 @@ def build(event: ResultEvent, extraction: Extraction | None) -> SinkRecord:
                       route=event.route, groundedness=event.groundedness, error=event.error,
                       attempts=event.attempts, finished_at=event.finished_at,
                       extraction=body, values=values, error_code=event.error_code,
-                      run_id=event.run_id)
+                      run_id=event.run_id,
+                      source_url=getattr(extraction, "source_url", None) if extraction else None)
 
 
 def evidence_text(r: SinkRecord, v: ValueRow) -> str:
