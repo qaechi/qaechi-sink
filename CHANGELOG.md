@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/qaechi/qaechi-sink/compare/qaechi-sink-v1.4.0...qaechi-sink-v1.5.0) (2026-12-07)
+
+
+### Features
+
+* store provenance locator and source URL, adding the columns to … ([#18](https://github.com/qaechi/qaechi-sink/issues/18)) ([d8efe49](https://github.com/qaechi/qaechi-sink/commit/d8efe492a5fc0dcb9e8215feb27f68b99d3dc832))
+
 ## [1.4.0](https://github.com/qaechi/qaechi-sink/compare/qaechi-sink-v1.3.0...qaechi-sink-v1.4.0) (2026-12-05)
 
 
