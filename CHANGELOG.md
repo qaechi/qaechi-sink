@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.1](https://github.com/qaechi/qaechi-sink/compare/qaechi-sink-v1.5.0...qaechi-sink-v1.5.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **ci:** wait until PyPI serves the release three times in a row before building the image ([#20](https://github.com/qaechi/qaechi-sink/issues/20)) ([01d278f](https://github.com/qaechi/qaechi-sink/commit/01d278f44d15c9c9e2bfa54b58ab1d81da897427))
+
 ## [1.5.0](https://github.com/qaechi/qaechi-sink/compare/qaechi-sink-v1.4.0...qaechi-sink-v1.5.0) (2026-12-07)
 
 
