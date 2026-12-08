@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/qaechi/qaechi-sink/compare/qaechi-sink-v1.5.1...qaechi-sink-v1.6.0) (2026-12-08)
+
+
+### Features
+
+* store provenance.ocr per value and never mark OCR values verified ([#22](https://github.com/qaechi/qaechi-sink/issues/22)) ([d0a4231](https://github.com/qaechi/qaechi-sink/commit/d0a423160d642a469d8e81f34270185bbc96494c))
+
 ## [1.5.1](https://github.com/qaechi/qaechi-sink/compare/qaechi-sink-v1.5.0...qaechi-sink-v1.5.1) (2026-12-07)
 
 
