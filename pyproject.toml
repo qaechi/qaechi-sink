@@ -11,7 +11,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "Taeyong Kang" }]
 requires-python = ">=3.11"
-keywords = ["qaechi", "kafka", "sink", "postgresql", "supabase", "mysql", "mongodb", "parquet", "s3", "webhook", "pgvector", "rag"]
+keywords = ["qaechi", "kafka", "sink", "postgresql", "supabase", "mysql", "mongodb", "parquet", "s3", "webhook", "pgvector", "rag", "document-extraction", "citations"]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",
