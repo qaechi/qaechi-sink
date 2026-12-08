@@ -18,10 +18,14 @@ class ValueRow:
     page: int | None
     quote: str | None
     confidence: float
-    verified: bool               # has a quote, and the quote was found in the source
+    # Has a quote, the quote was found in the source, and the source is not an OCR reading.
+    verified: bool
     # contracts 1.2 (parser 2.9+): where the quote sits in a document without fixed pages,
     # such as an HTML #anchor. None for paged formats and older parsers.
     locator: str | None = None
+    # contracts 1.3 (parser 2.11+): the page was read by OCR. The quote check then only proves
+    # the quote is in the OCR text, so the value is never `verified` and needs review.
+    ocr: bool = False
 
 
 @dataclass(frozen=True)
@@ -58,12 +62,14 @@ def _row(path: str, fv: FieldValue, missing: set[str], label: str | None = None)
     value = fv.value
     number = float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
     prov = fv.provenance
+    ocr = bool(getattr(prov, "ocr", False)) if prov else False
     return ValueRow(path=path, label=label,
                     value_text=None if value is None else str(value), value_number=number,
                     page=prov.page if prov else None, quote=prov.quote if prov else None,
                     confidence=fv.confidence,
-                    verified=prov is not None and value is not None and path not in missing,
-                    locator=getattr(prov, "locator", None) if prov else None)
+                    verified=(prov is not None and value is not None and path not in missing
+                              and not ocr),
+                    locator=getattr(prov, "locator", None) if prov else None, ocr=ocr)
 
 
 def build(event: ResultEvent, extraction: Extraction | None) -> SinkRecord:

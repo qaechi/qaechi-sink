@@ -5,8 +5,9 @@
 Tables (prefix configurable): {prefix}extractions (one row per job) and
 {prefix}extraction_values (one row per value, with page, quote and verified flag).
 Columns added after a table was created (contracts 1.2: extractions.source_url,
-extraction_values.locator) are added on start with ADD COLUMN; without the right to alter the
-tables the sink logs a warning and writes without them.
+extraction_values.locator; contracts 1.3: extraction_values.ocr) are added on start with ADD
+COLUMN; without the right to alter the tables the sink logs a warning and writes without them.
+A value read by OCR (ocr = true) is never verified, so it is not embedded either.
 On Supabase, enable Row Level Security on both tables before exposing them through the API.
 
 With QAECHI_SINK_VECTORS=on a third table, {prefix}evidence_vectors, holds one pgvector embedding
@@ -52,8 +53,9 @@ class PostgresTarget:
         self.vt = f"{prefix}evidence_vectors"
         # embed(texts) -> vectors, with .dim; None = no evidence vectors.
         self.embed, self.include_unverified = embed, include_unverified
-        # False when the tables lack the contracts 1.2 columns and could not be altered.
+        # False when the tables lack the contracts 1.2 / 1.3 columns and could not be altered.
         self.web_columns = True
+        self.ocr_column = True
 
     def prepare(self) -> None:
         with self._conn.transaction():
@@ -89,9 +91,13 @@ class PostgresTarget:
                     confidence   real NOT NULL,
                     verified     boolean NOT NULL,
                     locator      text,
+                    ocr          boolean NOT NULL DEFAULT false,
                     PRIMARY KEY (job_id, path)
                 )""")
-            self.web_columns = self._add_columns()
+            self.web_columns = self._add_columns(
+                [(self.t, "source_url", "text"), (self.v, "locator", "text")])
+            self.ocr_column = self._add_columns(
+                [(self.v, "ocr", "boolean NOT NULL DEFAULT false")])
             if self.embed is not None:
                 self._prepare_vectors()
 
@@ -100,22 +106,23 @@ class PostgresTarget:
             "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(%s) AND attname = %s "
             "AND NOT attisdropped", (table, column)).fetchone() is None
 
-    def _add_columns(self) -> bool:
-        """Tables created by sink 1.4 or older lack the contracts 1.2 columns: add them."""
-        wanted = [(self.t, "source_url"), (self.v, "locator")]
-        missing = [(t, c) for t, c in wanted if self._missing(t, c)]
+    def _add_columns(self, wanted: list[tuple[str, str, str]]) -> bool:
+        """Add columns that tables from an older sink lack: (table, column, type). False when
+        they are missing and could not be added; the sink then writes without them."""
+        missing = [(t, c, kind) for t, c, kind in wanted if self._missing(t, c)]
         if not missing:
             return True
         try:
             with self._conn.transaction():  # a savepoint inside prepare's transaction
-                for table, column in missing:
-                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} text")
+                for table, column, kind in missing:
+                    self._conn.execute(
+                        f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {kind}")
         except Exception as exc:  # noqa: BLE001 - no ALTER right: keep writing the old columns
             log.warning("could not add %s (%s: %s); writing without them. Ask an admin to run: %s",
-                        ", ".join(f"{t}.{c}" for t, c in missing), type(exc).__name__, exc,
-                        "; ".join(f"ALTER TABLE {t} ADD COLUMN {c} text" for t, c in missing))
+                        ", ".join(f"{t}.{c}" for t, c, _ in missing), type(exc).__name__, exc,
+                        "; ".join(f"ALTER TABLE {t} ADD COLUMN {c} {k}" for t, c, k in missing))
             return False
-        log.info("added %s", ", ".join(f"{t}.{c}" for t, c in missing))
+        log.info("added %s", ", ".join(f"{t}.{c}" for t, c, _ in missing))
         return True
 
     def _prepare_vectors(self) -> None:
@@ -194,7 +201,7 @@ class PostgresTarget:
     def write(self, r: SinkRecord) -> None:
         # Embed first: a slow or failing API must not hold a database transaction open.
         vecs = self._vectors_to_write(r) if self.embed is not None else None
-        web = self.web_columns
+        web, ocr = self.web_columns, self.ocr_column
         with self._conn.transaction():
             self._conn.execute(f"""
                 INSERT INTO {self.t} (job_id, document_id, doc_type, status, result_id, route,
@@ -217,10 +224,13 @@ class PostgresTarget:
                 with self._conn.cursor() as cur:
                     cur.executemany(
                         f"INSERT INTO {self.v} (job_id, path, label, value_text, value_number, "
-                        f"page, quote, confidence, verified{', locator' if web else ''}) "
-                        f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s{', %s' if web else ''})",
+                        f"page, quote, confidence, verified{', locator' if web else ''}"
+                        f"{', ocr' if ocr else ''}) "
+                        f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s{', %s' if web else ''}"
+                        f"{', %s' if ocr else ''})",
                         [(r.job_id, v.path, v.label, v.value_text, v.value_number, v.page, v.quote,
-                          v.confidence, v.verified, *((v.locator,) if web else ()))
+                          v.confidence, v.verified, *((v.locator,) if web else ()),
+                          *((v.ocr,) if ocr else ()))
                          for v in r.values])
             if vecs is not None:
                 self._write_vectors(r, *vecs)
