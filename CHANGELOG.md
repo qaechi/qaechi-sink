@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.0](https://github.com/qaechi/qaechi-sink/compare/qaechi-sink-v1.6.0...qaechi-sink-v1.7.0) (2026-12-20)
+
+
+### Features
+
+* store provenance.masked per value, adding the column to existing tables ([#29](https://github.com/qaechi/qaechi-sink/issues/29)) ([ce1c62e](https://github.com/qaechi/qaechi-sink/commit/ce1c62eb77b4a4d9f6c4866543957a01851c1354))
+
 ## [1.6.0](https://github.com/qaechi/qaechi-sink/compare/qaechi-sink-v1.5.1...qaechi-sink-v1.6.0) (2026-12-08)
 
 
