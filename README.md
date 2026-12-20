@@ -94,11 +94,17 @@ them through the Supabase API.
 | `confidence`, `verified` | `verified` = it has a quote, the quote was found in the source, and the source is not an OCR reading |
 | `locator` | where the quote sits in a web page: `#anchor` or CSS path; empty for paged formats |
 | `ocr` | the page was read by OCR (parser `QAECHI_OCR`). Such a value is never `verified`: OCR misreads digits, so send it for review |
+| `masked` | the parser covered ID numbers in the quote, or in a sensitive value, before it stored the result (parser `QAECHI_MASK_OUTPUT` or a field marked `sensitive`). It checked the full quote first, so `verified` still holds |
 
-Tables created by an older sink get `source_url`, `locator` and `ocr` on start (`ALTER TABLE ... ADD COLUMN`).
+Tables created by an older sink get `source_url`, `locator`, `ocr` and `masked` on start (`ALTER TABLE ... ADD COLUMN`).
 If the database user may not alter the tables, the sink logs the statements to run and writes without
 those columns (`verified` stays false for OCR values either way). MongoDB documents carry `source_url`,
-`values[].locator` and `values[].ocr`.
+`values[].locator`, `values[].ocr` and `values[].masked`.
+
+The sink writes quotes and values as the parser stored them. To keep ID numbers out of your tables,
+cover them in the parser; results it stored before that keep the numbers. The parser's `security`
+summary (hidden-text pages, instruction-like pages, covered numbers by kind) is in the stored
+`extraction` body, for example `extraction->'security'` in PostgreSQL.
 
 ```sql
 -- Latest verified totals per document
@@ -120,7 +126,7 @@ any lake engine:
 
 The columns are those of the two tables above, plus `run_id`, `error_code` and `written_at` (and
 `document_id`, `doc_type`, `run_id` on each value row). Files written by sink 1.4 or older have no
-`source_url` or `locator` (and files from sink 1.5 or older lack `ocr`); read across them with `union_by_name` (DuckDB) or schema merging. `run_id` is the batch run the job belongs to;
+`source_url` or `locator` (files from sink 1.5 or older lack `ocr`, and from 1.6 or older `masked`); read across them with `union_by_name` (DuckDB) or schema merging. `run_id` is the batch run the job belongs to;
 jobs sent on their own go under `run_id=_none`, which readers using the path also show as `_none`; `date` is the UTC day the file was written.
 Partition values are URL-encoded, as Hive-style readers expect.
 

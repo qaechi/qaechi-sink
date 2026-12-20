@@ -26,6 +26,10 @@ class ValueRow:
     # contracts 1.3 (parser 2.11+): the page was read by OCR. The quote check then only proves
     # the quote is in the OCR text, so the value is never `verified` and needs review.
     ocr: bool = False
+    # contracts 1.4 (parser 2.16+): the parser covered ID numbers in the quote, or in the value
+    # of a sensitive field, before it stored the result. The quote was checked first, so this
+    # does not change `verified`.
+    masked: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,7 +73,8 @@ def _row(path: str, fv: FieldValue, missing: set[str], label: str | None = None)
                     confidence=fv.confidence,
                     verified=(prov is not None and value is not None and path not in missing
                               and not ocr),
-                    locator=getattr(prov, "locator", None) if prov else None, ocr=ocr)
+                    locator=getattr(prov, "locator", None) if prov else None, ocr=ocr,
+                    masked=bool(getattr(prov, "masked", False)) if prov else False)
 
 
 def build(event: ResultEvent, extraction: Extraction | None) -> SinkRecord:
