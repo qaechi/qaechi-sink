@@ -92,10 +92,15 @@ Security를 켜세요.
 | `confidence`, `verified` | `verified` = 인용이 있고, 원문에서 찾았고, 그 원문이 OCR로 읽은 글이 아닌 값 |
 | `locator` | 웹 페이지에서 인용이 있는 위치(`#anchor` 또는 CSS 경로). 쪽 번호가 있는 형식은 비어 있음 |
 | `ocr` | 값이 나온 쪽을 OCR로 읽음(parser `QAECHI_OCR`). 이 값은 `verified`가 되지 않음. OCR은 숫자를 잘못 읽으므로 검토로 보냄 |
+| `masked` | parser가 결과를 저장하기 전에 인용이나 민감 필드 값 속 식별번호를 가림(parser `QAECHI_MASK_OUTPUT` 또는 `sensitive` 필드). 가리기 전의 인용으로 대조했으므로 `verified`는 그대로 믿을 수 있음 |
 
-이전 sink가 만든 테이블에는 시작할 때 `source_url`, `locator`, `ocr` 열을 추가합니다(`ALTER TABLE ... ADD COLUMN`).
+이전 sink가 만든 테이블에는 시작할 때 `source_url`, `locator`, `ocr`, `masked` 열을 추가합니다(`ALTER TABLE ... ADD COLUMN`).
 DB 사용자에게 테이블 변경 권한이 없으면 실행할 문장을 로그에 남기고 그 열 없이 씁니다(OCR 값의 `verified`는 어느 경우든 false).
-MongoDB 문서에는 `source_url`, `values[].locator`, `values[].ocr`가 들어갑니다.
+MongoDB 문서에는 `source_url`, `values[].locator`, `values[].ocr`, `values[].masked`가 들어갑니다.
+
+sink는 parser가 저장한 인용과 값을 그대로 씁니다. 테이블에 식별번호를 남기지 않으려면 parser에서 가리십시오.
+그 전에 parser가 저장한 결과에는 번호가 남아 있습니다. parser의 `security` 요약(숨은 글자가 있던 쪽, 지시문처럼 보이는
+줄이 있던 쪽, 종류별로 가린 번호 수)은 저장된 `extraction` 본문에 있습니다. PostgreSQL에서는 `extraction->'security'`로 읽습니다.
 
 ```sql
 -- 문서별 근거가 확인된 최신 합계
@@ -115,7 +120,7 @@ WHERE v.path = 'fields.total' AND v.verified AND e.status = 'succeeded';
 ```
 
 열은 위 두 테이블과 같고 `run_id`, `error_code`, `written_at`이 더 있습니다(값 행에는 `document_id`,
-`doc_type`, `run_id`도). sink 1.4 이하가 쓴 파일에는 `source_url`, `locator`가, 1.5 이하가 쓴 파일에는 `ocr`가 없으므로 DuckDB `union_by_name` 같은 스키마 병합으로 읽습니다. `run_id`는 작업이 속한 배치 실행이고, 따로 보낸 작업은 `run_id=_none` 아래에
+`doc_type`, `run_id`도). sink 1.4 이하가 쓴 파일에는 `source_url`, `locator`가, 1.5 이하가 쓴 파일에는 `ocr`가, 1.6 이하가 쓴 파일에는 `masked`가 없으므로 DuckDB `union_by_name` 같은 스키마 병합으로 읽습니다. `run_id`는 작업이 속한 배치 실행이고, 따로 보낸 작업은 `run_id=_none` 아래에
 들어가며, 경로를 읽는 리더에서도 `_none`으로 보입니다. `date`는 파일을 쓴 날짜(UTC)입니다. 파티션 값은 Hive 방식 리더가 읽도록 URL 인코딩합니다.
 
 파일은 묶음 단위로 씁니다(`QAECHI_SINK_BATCH_SIZE`, `QAECHI_SINK_BATCH_SECONDS`). 데이터셋, 파티션,

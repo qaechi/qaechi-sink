@@ -114,7 +114,7 @@ class ParquetTarget:
                 "doc_type": record.doc_type, "run_id": record.run_id, "path": v.path,
                 "label": v.label, "value_text": v.value_text, "value_number": v.value_number,
                 "page": v.page, "quote": v.quote, "confidence": v.confidence, "verified": v.verified,
-                "locator": v.locator, "ocr": v.ocr,
+                "locator": v.locator, "ocr": v.ocr, "masked": v.masked,
             })
 
     def flush(self) -> None:
@@ -193,4 +193,5 @@ def VALUES(pa: Any) -> Any:  # noqa: N802
         ("written_at", pa.timestamp("us", tz="UTC")),
         ("locator", pa.string()),  # contracts 1.2
         ("ocr", pa.bool_()),  # contracts 1.3. Older files lack it: read with union_by_name.
+        ("masked", pa.bool_()),  # contracts 1.4
     ])

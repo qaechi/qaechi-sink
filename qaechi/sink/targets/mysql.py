@@ -44,9 +44,10 @@ class MySQLTarget:
         self._conn: Any = pymysql.connect(**connect_args(url))
         self.t = f"{prefix}extractions"
         self.v = f"{prefix}extraction_values"
-        # False when the tables lack the contracts 1.2 / 1.3 columns and could not be altered.
+        # False when the tables lack the contracts 1.2, 1.3 or 1.4 columns and could not be altered.
         self.web_columns = True
         self.ocr_column = True
+        self.masked_column = True
 
     def prepare(self) -> None:
         with self._conn.cursor() as cur:
@@ -82,6 +83,7 @@ class MySQLTarget:
                         verified     BOOLEAN NOT NULL,
                         locator      TEXT,
                         ocr          BOOLEAN NOT NULL DEFAULT FALSE,
+                        masked       BOOLEAN NOT NULL DEFAULT FALSE,
                         PRIMARY KEY (job_id, path),
                         CONSTRAINT {self.v}_job_fk FOREIGN KEY (job_id)
                             REFERENCES {self.t} (job_id) ON DELETE CASCADE
@@ -90,6 +92,8 @@ class MySQLTarget:
                     cur, [(self.t, "source_url", "TEXT"), (self.v, "locator", "TEXT")])
                 self.ocr_column = self._add_columns(
                     cur, [(self.v, "ocr", "BOOLEAN NOT NULL DEFAULT FALSE")])
+                self.masked_column = self._add_columns(
+                    cur, [(self.v, "masked", "BOOLEAN NOT NULL DEFAULT FALSE")])
             finally:
                 cur.execute("SELECT RELEASE_LOCK('qaechi_sink_schema')")
         self._conn.commit()
@@ -120,7 +124,7 @@ class MySQLTarget:
         self._conn.ping(reconnect=True)
         finished = (r.finished_at.astimezone(timezone.utc).replace(tzinfo=None)
                     if r.finished_at else None)
-        web, ocr = self.web_columns, self.ocr_column
+        web, ocr, masked = self.web_columns, self.ocr_column, self.masked_column
         try:
             with self._conn.cursor() as cur:
                 cur.execute(f"""
@@ -144,12 +148,12 @@ class MySQLTarget:
                     cur.executemany(
                         f"INSERT INTO {self.v} (job_id, path, label, value_text, value_number, page, "
                         f"quote, confidence, verified{', locator' if web else ''}"
-                        f"{', ocr' if ocr else ''}) "
+                        f"{', ocr' if ocr else ''}{', masked' if masked else ''}) "
                         f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s{', %s' if web else ''}"
-                        f"{', %s' if ocr else ''})",
+                        f"{', %s' if ocr else ''}{', %s' if masked else ''})",
                         [(r.job_id, v.path, v.label, v.value_text, v.value_number, v.page, v.quote,
                           v.confidence, v.verified, *((v.locator,) if web else ()),
-                          *((v.ocr,) if ocr else ()))
+                          *((v.ocr,) if ocr else ()), *((v.masked,) if masked else ()))
                          for v in r.values])
             self._conn.commit()
         except Exception:

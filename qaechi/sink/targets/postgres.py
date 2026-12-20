@@ -5,8 +5,9 @@
 Tables (prefix configurable): {prefix}extractions (one row per job) and
 {prefix}extraction_values (one row per value, with page, quote and verified flag).
 Columns added after a table was created (contracts 1.2: extractions.source_url,
-extraction_values.locator; contracts 1.3: extraction_values.ocr) are added on start with ADD
-COLUMN; without the right to alter the tables the sink logs a warning and writes without them.
+extraction_values.locator; contracts 1.3: extraction_values.ocr; contracts 1.4:
+extraction_values.masked) are added on start with ADD COLUMN; without the right to alter the
+tables the sink logs a warning and writes without them.
 A value read by OCR (ocr = true) is never verified, so it is not embedded either.
 On Supabase, enable Row Level Security on both tables before exposing them through the API.
 
@@ -53,9 +54,10 @@ class PostgresTarget:
         self.vt = f"{prefix}evidence_vectors"
         # embed(texts) -> vectors, with .dim; None = no evidence vectors.
         self.embed, self.include_unverified = embed, include_unverified
-        # False when the tables lack the contracts 1.2 / 1.3 columns and could not be altered.
+        # False when the tables lack the contracts 1.2, 1.3 or 1.4 columns and could not be altered.
         self.web_columns = True
         self.ocr_column = True
+        self.masked_column = True
 
     def prepare(self) -> None:
         with self._conn.transaction():
@@ -92,12 +94,15 @@ class PostgresTarget:
                     verified     boolean NOT NULL,
                     locator      text,
                     ocr          boolean NOT NULL DEFAULT false,
+                    masked       boolean NOT NULL DEFAULT false,
                     PRIMARY KEY (job_id, path)
                 )""")
             self.web_columns = self._add_columns(
                 [(self.t, "source_url", "text"), (self.v, "locator", "text")])
             self.ocr_column = self._add_columns(
                 [(self.v, "ocr", "boolean NOT NULL DEFAULT false")])
+            self.masked_column = self._add_columns(
+                [(self.v, "masked", "boolean NOT NULL DEFAULT false")])
             if self.embed is not None:
                 self._prepare_vectors()
 
@@ -201,7 +206,7 @@ class PostgresTarget:
     def write(self, r: SinkRecord) -> None:
         # Embed first: a slow or failing API must not hold a database transaction open.
         vecs = self._vectors_to_write(r) if self.embed is not None else None
-        web, ocr = self.web_columns, self.ocr_column
+        web, ocr, masked = self.web_columns, self.ocr_column, self.masked_column
         with self._conn.transaction():
             self._conn.execute(f"""
                 INSERT INTO {self.t} (job_id, document_id, doc_type, status, result_id, route,
@@ -225,12 +230,12 @@ class PostgresTarget:
                     cur.executemany(
                         f"INSERT INTO {self.v} (job_id, path, label, value_text, value_number, "
                         f"page, quote, confidence, verified{', locator' if web else ''}"
-                        f"{', ocr' if ocr else ''}) "
+                        f"{', ocr' if ocr else ''}{', masked' if masked else ''}) "
                         f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s{', %s' if web else ''}"
-                        f"{', %s' if ocr else ''})",
+                        f"{', %s' if ocr else ''}{', %s' if masked else ''})",
                         [(r.job_id, v.path, v.label, v.value_text, v.value_number, v.page, v.quote,
                           v.confidence, v.verified, *((v.locator,) if web else ()),
-                          *((v.ocr,) if ocr else ()))
+                          *((v.ocr,) if ocr else ()), *((v.masked,) if masked else ()))
                          for v in r.values])
             if vecs is not None:
                 self._write_vectors(r, *vecs)
