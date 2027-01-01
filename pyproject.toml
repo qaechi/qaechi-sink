@@ -35,7 +35,7 @@ mongodb = [
   # pymongo allows older dnspython releases that have known vulnerabilities.
   "dnspython>=2.9.2,<3",
 ]
-parquet = ["pyarrow>=26,<27"]
+parquet = ["pyarrow>=26,<28"]
 # Evidence vectors in PostgreSQL with pgvector. Vectors are sent as text, so no adapter is needed;
 # the embeddings API is called with httpx, which is already a dependency.
 vectors = ["qaechi-sink[postgres]"]
